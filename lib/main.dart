@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'controllers/auth_controller.dart';
 import 'glasovne_komande/zec_panel.dart';
 import 'routes/app_routes.dart';
+import 'services/podijeljene_fakture.dart';
 import 'widgets/magacin_ui.dart';
 
 Future<void> main() async {
@@ -13,6 +14,9 @@ Future<void> main() async {
   await authController.restoreSession();
 
   runApp(const KnjigovodstvoApp());
+
+  // Fakture podijeljene iz Vibera, WhatsAppa, Maila… (samo telefon).
+  PodijeljeneFakture.pokreni();
 }
 
 class KnjigovodstvoApp extends StatelessWidget {

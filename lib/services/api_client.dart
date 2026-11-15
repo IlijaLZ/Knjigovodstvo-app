@@ -14,6 +14,9 @@ import 'auth_service.dart';
 // tokenom (jednom, i za više istovremenih poziva); ako ni to ne uspije,
 // korisnik se odjavljuje.
 
+// Fajl za multipart: (ime polja, bajtovi, naziv fajla, dodatna polja).
+typedef _Fajl = (String, List<int>, String, Map<String, String>);
+
 class ApiClient {
   static Future<bool>? _osvjezavanje;
 
@@ -29,17 +32,75 @@ class ApiClient {
     Map<String, dynamic>? body,
   ]) => _request('POST', path, body: body);
 
+  // POST application/x-www-form-urlencoded (npr. Pusher autorizacija).
+  Future<Map<String, dynamic>> postFormu(
+    String path,
+    Map<String, String> polja,
+  ) => _request('POST', path, forma: polja);
+
   Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body) =>
       _request('PATCH', path, body: body);
 
   // DELETE vraća 204 bez tijela.
   Future<void> delete(String path) => _request('DELETE', path);
 
+  // POST multipart/form-data sa jednim fajlom (npr. čitanje fakture) i,
+  // po potrebi, običnim poljima. Duži timeout jer obrada na serveru može
+  // trajati i do minut.
+  Future<Map<String, dynamic>> postFajl(
+    String path, {
+    required String polje,
+    required List<int> bajtovi,
+    required String nazivFajla,
+    Map<String, String> polja = const {},
+    Duration timeout = const Duration(seconds: 120),
+  }) => _request(
+    'POST',
+    path,
+    fajl: (polje, bajtovi, nazivFajla, polja),
+    timeout: timeout,
+  );
+
+  // GET koji vraća sirove bajtove (preuzimanje fajla), ne JSON.
+  Future<Uint8List> getBajtove(
+    String path, {
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    final response = await _odgovor('GET', path, timeout: timeout);
+    return response.bodyBytes;
+  }
+
   Future<Map<String, dynamic>> _request(
     String method,
     String path, {
     Map<String, String>? query,
     Map<String, dynamic>? body,
+    Map<String, String>? forma,
+    _Fajl? fajl,
+    Duration? timeout,
+  }) async {
+    final response = await _odgovor(
+      method,
+      path,
+      query: query,
+      body: body,
+      forma: forma,
+      fajl: fajl,
+      timeout: timeout,
+    );
+    return _decode(response);
+  }
+
+  // Šalje zahtjev (sa osvježavanjem tokena) i vraća uspješan odgovor; za
+  // ostale statuse baca ApiException.
+  Future<http.Response> _odgovor(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
+    Map<String, String>? forma,
+    _Fajl? fajl,
+    Duration? timeout,
   }) async {
     final uri = Uri.parse(
       '${ApiConfig.baseUrl}$path',
@@ -50,15 +111,13 @@ class ApiClient {
       await _osvjeziToken();
     }
 
-    var response = await _send(method, uri, body);
+    var response = await _send(method, uri, body, forma, fajl, timeout);
     if (response.statusCode == 401 && await _osvjeziToken()) {
-      response = await _send(method, uri, body);
+      response = await _send(method, uri, body, forma, fajl, timeout);
     }
 
-    final decoded = _decode(response);
-
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      return decoded;
+      return response;
     }
 
     if (response.statusCode == 401) {
@@ -69,28 +128,47 @@ class ApiClient {
       );
     }
 
-    throw _error(response.statusCode, decoded);
+    throw _error(response.statusCode, _decode(response));
   }
 
   Future<http.Response> _send(
     String method,
     Uri uri,
-    Map<String, dynamic>? body,
-  ) async {
-    final request = http.Request(method, uri)
-      ..headers.addAll({
-        'Accept': 'application/json',
-        'Authorization': 'Bearer ${_auth.tokens.value?.accessToken}',
-      });
-    if (body != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(body);
+    Map<String, dynamic>? body, [
+    Map<String, String>? forma,
+    _Fajl? fajl,
+    Duration? timeout,
+  ]) async {
+    final zaglavlja = {
+      'Accept': 'application/json',
+      'Authorization': 'Bearer ${_auth.tokens.value?.accessToken}',
+    };
+
+    final http.BaseRequest request;
+    if (fajl != null) {
+      final (polje, bajtovi, naziv, polja) = fajl;
+      request = http.MultipartRequest(method, uri)
+        ..headers.addAll(zaglavlja)
+        ..fields.addAll(polja)
+        ..files.add(
+          http.MultipartFile.fromBytes(polje, bajtovi, filename: naziv),
+        );
+    } else {
+      final obican = http.Request(method, uri)..headers.addAll(zaglavlja);
+      if (body != null) {
+        obican.headers['Content-Type'] = 'application/json';
+        obican.body = jsonEncode(body);
+      } else if (forma != null) {
+        // Postavlja i Content-Type: application/x-www-form-urlencoded.
+        obican.bodyFields = forma;
+      }
+      request = obican;
     }
 
+    final rok = timeout ?? ApiConfig.timeout;
     try {
-      return await http.Response.fromStream(
-        await request.send().timeout(ApiConfig.timeout),
-      );
+      // Rok važi za cijeli odgovor, ne samo za početak (obrada fakture).
+      return await request.send().then(http.Response.fromStream).timeout(rok);
     } on TimeoutException {
       throw ApiException('Server ne odgovara. Pokušajte ponovo.');
     } catch (e) {

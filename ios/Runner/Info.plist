@@ -2,12 +2,36 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Kamera se koristi za slikanje faktura koje Kalkulino čita u kalkulaciju.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Mikrofon se koristi za glasovne komande (npr. "otvori trebovanja").</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Prepoznavanje govora se koristi za glasovne komande u aplikaciji.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- "Otvori u Kalkulino" / dijeljenje PDF-a i slika iz Maila, WhatsAppa,
+	     Vibera, Files…: sistem kopira fajl u aplikaciju (share_handler ga
+	     prima kao file:// URL), pa se faktura čita u novoj kalkulaciji. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Faktura</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+				<string>public.jpeg</string>
+				<string>public.png</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

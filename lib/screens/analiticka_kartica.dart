@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:knjigovodstvo_app/controllers/firma_controller.dart';
@@ -6,6 +8,7 @@ import 'package:knjigovodstvo_app/izvoz/dugme_izvoza.dart';
 import 'package:knjigovodstvo_app/izvoz/excel_izvoz.dart';
 import 'package:knjigovodstvo_app/models/auth_models.dart';
 import 'package:knjigovodstvo_app/models/stock_card.dart';
+import 'package:knjigovodstvo_app/screens/osnovni_podaci/poslovne_godine_screen.dart';
 import 'package:knjigovodstvo_app/services/articles_service.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
 import 'package:knjigovodstvo_app/widgets/paginacija_widget.dart';
@@ -93,6 +96,13 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
   bool _ucitavanje = false;
   String? _greska;
 
+  // Prethodna poslovna godina nije zaključena (422 na date_from): kartica se
+  // prikazuje bez početnog stanja. Promjene perioda (sa saldom od nule) se
+  // učitaju sve odjednom i straniče lokalno.
+  int? _nezakljucenaGodina;
+  List<PromjenaKartice>? _bezPocetnog;
+  static const int _poStranici = 50;
+
   int _stranica = 1;
   int _zadnjaStranica = 1;
   int _ukupno = 0;
@@ -141,6 +151,11 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
     });
 
     try {
+      if (_bezPocetnog != null) {
+        _prikaziBezPocetnog(stranica);
+        return;
+      }
+
       final rezultat = await _service.fetchStockCard(
         firma.id,
         widget.articleId,
@@ -177,6 +192,13 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
       });
     } on ApiException catch (e) {
       if (!mounted || zahtjev != _zahtjev) return;
+      final od = _datumOd;
+      if (e.statusCode == 422 &&
+          e.fieldError('date_from') != null &&
+          od != null) {
+        await _ucitajBezPocetnog(firma.id, od, stranica, zahtjev);
+        return;
+      }
       setState(() => _greska = e.message);
     } finally {
       if (mounted && zahtjev == _zahtjev) {
@@ -228,6 +250,93 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
       _pocetakStranice[s + 1] = kraj;
     }
     return _pocetakStranice[stranica];
+  }
+
+  // Backend ne daje početno stanje dok prethodna godina nije zaključena:
+  // učitavaju se promjene do dateTo (bez date_from), zadržavaju one od
+  // datuma od, a saldo kreće od nule.
+  Future<void> _ucitajBezPocetnog(
+    int firmaId,
+    DateTime od,
+    int stranica,
+    int zahtjev,
+  ) async {
+    try {
+      final pocetak = DateTime(od.year, od.month, od.day);
+      final promjene = <PromjenaKartice>[];
+      var s = 1;
+      var zadnja = 1;
+      do {
+        final r = await _service.fetchStockCard(
+          firmaId,
+          widget.articleId,
+          warehouseId: widget.warehouseId,
+          dateTo: _datumDo,
+          page: s,
+          perPage: 200,
+        );
+        if (!mounted || zahtjev != _zahtjev) return;
+        promjene.addAll(
+          r.promjene.where(
+            (p) => p.datum != null && !p.datum!.isBefore(pocetak),
+          ),
+        );
+        zadnja = r.zadnjaStranica;
+        s++;
+      } while (s <= zadnja);
+
+      _bezPocetnog = tekuciSaldo(promjene, (0, 0)).$1;
+      _nezakljucenaGodina = od.year - 1;
+      _prikaziBezPocetnog(stranica);
+    } on ApiException catch (e) {
+      if (!mounted || zahtjev != _zahtjev) return;
+      setState(() => _greska = e.message);
+    }
+  }
+
+  void _prikaziBezPocetnog(int stranica) {
+    final sve = _bezPocetnog!;
+    final zadnja = math.max(1, (sve.length / _poStranici).ceil());
+    final s = stranica.clamp(1, zadnja);
+    final pocetak = (s - 1) * _poStranici;
+    final kraj = math.min(pocetak + _poStranici, sve.length);
+    setState(() {
+      _promjene = sve.sublist(pocetak, kraj);
+      _pocetno = null;
+      _zavrsno = null;
+      _stranica = s;
+      _zadnjaStranica = zadnja;
+      _ukupno = sve.length;
+      _od = sve.isEmpty ? null : pocetak + 1;
+      _do = sve.isEmpty ? null : kraj;
+    });
+  }
+
+  void _ponistiBezPocetnog() {
+    _bezPocetnog = null;
+    _nezakljucenaGodina = null;
+  }
+
+  // Otvara ekran poslovnih godina (zaključivanje); po povratku ponovo učitava
+  // karticu.
+  Future<void> _otvoriPoslovneGodine() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => Scaffold(
+          backgroundColor: MagacinBoje.pozadina,
+          appBar: AppBar(
+            title: const Text('Poslovne godine'),
+            backgroundColor: MagacinBoje.pozadina,
+            foregroundColor: MagacinBoje.naslov,
+            elevation: 0,
+          ),
+          body: const PoslovneGodineScreen(),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _ponistiBezPocetnog();
+    _ucitaj();
   }
 
   String _dokument(PromjenaKartice p) =>
@@ -282,6 +391,7 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
       _pocetno = null;
       _zavrsno = null;
       _pocetakStranice.clear();
+      _ponistiBezPocetnog();
     });
     _ucitaj();
   }
@@ -1076,22 +1186,27 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
     StanjeKartice? zavrsno;
     var stranica = 1;
     var zadnja = 1;
-    do {
-      final r = await _service.fetchStockCard(
-        firma.id,
-        widget.articleId,
-        warehouseId: widget.warehouseId,
-        dateFrom: _datumOd,
-        dateTo: _datumDo,
-        page: stranica,
-        perPage: 200,
-      );
-      if (stranica == 1) pocetno = r.pocetnoStanje;
-      zavrsno = r.zavrsnoStanje;
-      promjene.addAll(r.promjene);
-      zadnja = r.zadnjaStranica;
-      stranica++;
-    } while (stranica <= zadnja);
+    final bezPocetnog = _bezPocetnog;
+    if (bezPocetnog != null) {
+      promjene.addAll(bezPocetnog);
+    } else {
+      do {
+        final r = await _service.fetchStockCard(
+          firma.id,
+          widget.articleId,
+          warehouseId: widget.warehouseId,
+          dateFrom: _datumOd,
+          dateTo: _datumDo,
+          page: stranica,
+          perPage: 200,
+        );
+        if (stranica == 1) pocetno = r.pocetnoStanje;
+        zavrsno = r.zavrsnoStanje;
+        promjene.addAll(r.promjene);
+        zadnja = r.zadnjaStranica;
+        stranica++;
+      } while (stranica <= zadnja);
+    }
 
     final saSkladistem = widget.warehouseId == null;
     double suma(double Function(PromjenaKartice) f) =>
@@ -1123,6 +1238,7 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
             widget.skladiste ?? 'Sva skladišta',
             'Period: $_nazivPerioda',
           ].join(' · '),
+          if (_nezakljucenaGodina != null) _tekstNezakljucene,
         ],
         kolone: [
           const KolonaExcel('Datum', vrsta: VrstaKolone.datum, sirina: 12),
@@ -1921,6 +2037,51 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
     );
   }
 
+  String get _tekstNezakljucene =>
+      'Poslovna $_nezakljucenaGodina. godina nije zaključena, pa početno '
+      'stanje nije uračunato. Saldo kreće od nule i obuhvata samo promjene '
+      'u izabranom periodu.';
+
+  Widget _trakaNezakljucene() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+      decoration: BoxDecoration(
+        color: MagacinBoje.narandzastaSvijetlo,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: MagacinBoje.narandzasta.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.info_outline_rounded,
+            color: MagacinBoje.narandzasta,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _tekstNezakljucene,
+              style: const TextStyle(
+                color: MagacinBoje.naslov,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _otvoriPoslovneGodine,
+            style: TextButton.styleFrom(
+              foregroundColor: MagacinBoje.narandzasta,
+            ),
+            child: const Text('Poslovne godine'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _trakaGreske() {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -1975,6 +2136,7 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
                     _zaglavlje(),
                     const SizedBox(height: 16),
                     if (greska) _trakaGreske(),
+                    if (_nezakljucenaGodina != null) _trakaNezakljucene(),
                     _listaKartica(),
                   ],
                 ),
@@ -1991,6 +2153,7 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
                     _zaglavlje(),
                     const SizedBox(height: 20),
                     if (greska) _trakaGreske(),
+                    if (_nezakljucenaGodina != null) _trakaNezakljucene(),
                     SizedBox(
                       height: (h - 2 * razmak).clamp(460.0, double.infinity),
                       child: _tabela(),
@@ -2008,6 +2171,7 @@ class _AnalitickaKarticaScreenState extends State<AnalitickaKarticaScreen> {
                   _zaglavlje(),
                   const SizedBox(height: 20),
                   if (greska) _trakaGreske(),
+                  if (_nezakljucenaGodina != null) _trakaNezakljucene(),
                   Expanded(child: _tabela()),
                 ],
               ),

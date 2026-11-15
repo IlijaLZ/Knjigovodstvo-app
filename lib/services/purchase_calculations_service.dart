@@ -1,5 +1,6 @@
 import '../models/article.dart';
 import '../models/partner.dart';
+import '../models/procitana_faktura.dart';
 import '../models/purchase_calculation.dart';
 import '../models/work_order.dart';
 import 'api_client.dart';
@@ -27,6 +28,23 @@ class StranicaKalkulacija {
 
 class PurchaseCalculationsService {
   final ApiClient _client = ApiClient();
+
+  // POST /companies/{company}/purchase-calculations/parse-invoice
+  // PDF ili slika fakture; server (AI) vraća podatke za formu, ništa ne
+  // snima. Traje 10–60 s.
+  Future<ProcitanaFaktura> parseInvoice(
+    int companyId, {
+    required List<int> bajtovi,
+    required String nazivFajla,
+  }) async {
+    final body = await _client.postFajl(
+      '/companies/$companyId/purchase-calculations/parse-invoice',
+      polje: 'file',
+      bajtovi: bajtovi,
+      nazivFajla: nazivFajla,
+    );
+    return ProcitanaFaktura.fromJson(body);
+  }
 
   // GET /companies/{company}/warehouses — sva tri skladišta firme.
   Future<List<Skladiste>> fetchWarehouses(int companyId) async {

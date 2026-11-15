@@ -17,10 +17,88 @@ const Color _akcent = Color(0xFF0F5C66);
 const Color _akcentSvijetlo = Color(0xFFE6F4F3);
 const Color _hoverPozadina = Color(0xFFF1F5F9);
 
-// Granice širine za header (i bočni meni u MainScreen).
+// Ispod ove širine header je uvijek uzak (bočni meni). Iznad nje se raspored
+// bira prema stvarnoj širini menija (vidi _Raspored), pa header može ostati
+// uzak i na širem ekranu ako meni ne bi stao (npr. veći font).
 const double sirinaUskogHeadera = 800;
-const double _sirinaPunogHeadera = 1180;
-const double _sirinaSaNazivom = 1400;
+
+const TextStyle _stilNavTeksta = TextStyle(
+  fontSize: 13.5,
+  fontWeight: FontWeight.w700,
+);
+
+double _sirinaTeksta(BuildContext context, String tekst, TextStyle stil) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: tekst,
+      style: DefaultTextStyle.of(context).style.merge(stil),
+    ),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final sirina = painter.width;
+  painter.dispose();
+  return sirina;
+}
+
+// Varijanta širokog headera; bira se prva (najbogatija) koja stane.
+class _Raspored {
+  final bool saNazivom;
+  final bool saIkonom;
+  final bool sirokoDesno;
+
+  const _Raspored({
+    required this.saNazivom,
+    required this.saIkonom,
+    required this.sirokoDesno,
+  });
+
+  static const varijante = [
+    _Raspored(saNazivom: true, saIkonom: true, sirokoDesno: true),
+    _Raspored(saNazivom: false, saIkonom: true, sirokoDesno: true),
+    _Raspored(saNazivom: false, saIkonom: false, sirokoDesno: true),
+    _Raspored(saNazivom: false, saIkonom: false, sirokoDesno: false),
+  ];
+
+  double get rub => sirokoDesno ? 20 : 14;
+  double get razmakLinije => sirokoDesno ? 16 : 12;
+  double get sirinaFirme => sirokoDesno ? 260 : 180;
+
+  // Ukupna širina koju raspored traži (sa malom rezervom).
+  double potrebnaSirina(BuildContext context) {
+    final naziv = saNazivom
+        ? 10 +
+              _sirinaTeksta(
+                context,
+                'Kalkulino.',
+                const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
+              )
+        : 0.0;
+    final lijevo = rub + 40 + naziv + 1 + 2 * razmakLinije;
+    final odjava = sirokoDesno
+        ? 2 * 14 + 18 + 8 + _sirinaTeksta(context, 'Odjava', _stilNavTeksta) + 2
+        : 2 * 11 + 18 + 2;
+    final desno = 12 + sirinaFirme + 8 + odjava + rub;
+    return lijevo + _sirinaMenija(context, saIkonom: saIkonom) + desno + 8;
+  }
+}
+
+// Širina horizontalnog menija (bez Početne, koja je na logu).
+double _sirinaMenija(BuildContext context, {required bool saIkonom}) {
+  var ukupno = 0.0;
+  for (final s in _sekcije) {
+    if (s.direktno?.index == 0) continue;
+    ukupno += 2 * 12 + _sirinaTeksta(context, s.naziv, _stilNavTeksta) + 2;
+    if (saIkonom) ukupno += 17 + 7;
+    if (s.direktno == null) ukupno += 3 + 18;
+  }
+  return ukupno;
+}
 
 class _Stavka {
   final String naziv;
@@ -91,18 +169,22 @@ class _CrveniKruzic extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 16),
       height: 16,
       padding: const EdgeInsets.symmetric(horizontal: 4.5),
-      alignment: Alignment.center,
       decoration: const BoxDecoration(
         color: MagacinBoje.crvena,
         borderRadius: BorderRadius.all(Radius.circular(8)),
       ),
-      child: Text(
-        broj! > 99 ? '99+' : '$broj',
-        style: const TextStyle(
-          fontSize: 9.5,
-          height: 1,
-          fontWeight: FontWeight.w800,
-          color: Colors.white,
+      // Bez Container.alignment: on bi kružić razvukao na svu dostupnu
+      // širinu (npr. trailing u ListTile u bočnom meniju) i srušio raspored.
+      child: Center(
+        widthFactor: 1,
+        child: Text(
+          broj! > 99 ? '99+' : '$broj',
+          style: const TextStyle(
+            fontSize: 9.5,
+            height: 1,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
         ),
       ),
     );
@@ -322,8 +404,12 @@ class GlavniHeader extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final w = constraints.maxWidth;
-            final usko = w < sirinaUskogHeadera;
-            final puno = w >= _sirinaPunogHeadera;
+            final raspored = w < sirinaUskogHeadera
+                ? null
+                : _Raspored.varijante
+                      .where((r) => r.potrebnaSirina(context) <= w)
+                      .firstOrNull;
+            final usko = raspored == null;
 
             return SizedBox(
               height: usko ? 60 : 66,
@@ -378,20 +464,23 @@ class GlavniHeader extends StatelessWidget {
 
                 return Row(
                   children: [
-                    SizedBox(width: puno ? 20 : 14),
+                    SizedBox(width: raspored.rub),
                     _LogoDugme(
                       onTap: nav.openPocetna,
                       velicina: 40,
                       // Naziv samo kad ima mjesta pored punog menija.
-                      saNazivom: w >= _sirinaSaNazivom,
+                      saNazivom: raspored.saNazivom,
                     ),
                     Container(
                       width: 1,
                       height: 28,
-                      margin: EdgeInsets.symmetric(horizontal: puno ? 16 : 12),
+                      margin: EdgeInsets.symmetric(
+                        horizontal: raspored.razmakLinije,
+                      ),
                       color: MagacinBoje.linija,
                     ),
-                    // Meni se skroluje ako ipak ne stane (npr. veliki font).
+                    // Raspored je izabran tako da meni stane; skrol je samo
+                    // rezerva za slučaj da mjerenje ipak promaši.
                     Expanded(
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -406,7 +495,9 @@ class GlavniHeader extends StatelessWidget {
                                 child: s.direktno != null
                                     ? _NavDugme(
                                         naziv: s.naziv,
-                                        ikona: puno ? s.ikona : null,
+                                        ikona: raspored.saIkonom
+                                            ? s.ikona
+                                            : null,
                                         aktivno: s.sadrzi(index),
                                         upozorenja: s.upozorenja(brojNiskih),
                                         onTap: () => s.direktno!.otvori!(nav),
@@ -414,7 +505,7 @@ class GlavniHeader extends StatelessWidget {
                                     : _NavMeni(
                                         sekcija: s,
                                         index: index,
-                                        saIkonom: puno,
+                                        saIkonom: raspored.saIkonom,
                                         brojNiskih: brojNiskih,
                                       ),
                               ),
@@ -424,12 +515,14 @@ class GlavniHeader extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: puno ? 260 : 180),
+                      constraints: BoxConstraints(
+                        maxWidth: raspored.sirinaFirme,
+                      ),
                       child: const _FirmaIzbor(kompaktno: false),
                     ),
                     const SizedBox(width: 8),
-                    _OdjavaDugme(kompaktno: !puno),
-                    SizedBox(width: puno ? 20 : 14),
+                    _OdjavaDugme(kompaktno: !raspored.sirokoDesno),
+                    SizedBox(width: raspored.rub),
                   ],
                 );
               }),

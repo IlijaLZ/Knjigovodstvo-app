@@ -19,8 +19,21 @@ class AuthService {
     'Content-Type': 'application/json',
   };
 
-  static String get deviceName =>
-      'Knjigovodstvo (${kIsWeb ? 'web' : defaultTargetPlatform.name})';
+  // Naziv uređaja u sesiji; vidi se i pri slanju fakture telefon → računar
+  // (npr. "Kalkulino (Mac)").
+  static String get deviceName {
+    final uredjaj = kIsWeb
+        ? 'web'
+        : switch (defaultTargetPlatform) {
+            TargetPlatform.macOS => 'Mac',
+            TargetPlatform.windows => 'Windows',
+            TargetPlatform.linux => 'Linux',
+            TargetPlatform.iOS => 'iPhone',
+            TargetPlatform.android => 'Android',
+            TargetPlatform.fuchsia => 'Fuchsia',
+          };
+    return 'Kalkulino ($uredjaj)';
+  }
 
   // POST /auth/login
   Future<(User, AuthTokens)> login({

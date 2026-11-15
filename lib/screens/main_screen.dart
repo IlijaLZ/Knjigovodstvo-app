@@ -10,6 +10,7 @@ import '../controllers/niske_zalihe_controller.dart';
 import '../controllers/poslovne_godine_controller.dart';
 import '../models/article.dart';
 import '../models/partner.dart';
+import '../services/podijeljene_fakture.dart';
 import 'osnovni_podaci/firme_screen.dart';
 import 'osnovni_podaci/o_firmi_screen.dart';
 import 'osnovni_podaci/partneri_screen.dart';
@@ -96,10 +97,17 @@ class MainScreen extends StatelessWidget {
     Get.put(NiskeZaliheController());
     Get.put(PoslovneGodineController());
     final usko = MediaQuery.sizeOf(context).width < sirinaUskogHeadera;
+    // Faktura podijeljena prije prijave ili prije učitavanja firme.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => PodijeljeneFakture.obradi(),
+    );
 
     return Scaffold(
       key: _scaffoldKey,
-      drawer: usko ? const GlavniMeniDrawer() : null,
+      // Drawer postoji uvijek: header može preći na uski raspored i iznad
+      // sirinaUskogHeadera ako meni ne stane. Prevlačenje samo na uskom.
+      drawer: const GlavniMeniDrawer(),
+      drawerEnableOpenDragGesture: usko,
       body: Column(
         children: [
           GlavniHeader(onMeni: () => _scaffoldKey.currentState?.openDrawer()),

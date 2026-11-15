@@ -1,18 +1,29 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:pdf/pdf.dart' show PdfPageFormat;
+import 'package:knjigovodstvo_app/controllers/auth_controller.dart';
 import 'package:knjigovodstvo_app/controllers/firma_controller.dart';
 import 'package:knjigovodstvo_app/controllers/poslovne_godine_controller.dart';
 import 'package:knjigovodstvo_app/models/article.dart';
 import 'package:knjigovodstvo_app/models/auth_models.dart';
 import 'package:knjigovodstvo_app/models/partner.dart';
+import 'package:knjigovodstvo_app/models/procitana_faktura.dart';
 import 'package:knjigovodstvo_app/models/purchase_calculation.dart';
 import 'package:knjigovodstvo_app/models/work_order.dart';
 import 'package:knjigovodstvo_app/screens/analiticka_kartica.dart';
+import 'package:knjigovodstvo_app/screens/dokumenta/kalkulacija_nabavnih_cijena/citanje_fakture.dart';
 import 'package:knjigovodstvo_app/screens/dokumenta/kalkulacija_nabavnih_cijena/kopiraj_stavke_dialog.dart';
+import 'package:knjigovodstvo_app/screens/dokumenta/kalkulacija_nabavnih_cijena/pregled_fakture_dialog.dart';
+import 'package:knjigovodstvo_app/screens/dokumenta/kalkulacija_nabavnih_cijena/slikanje_fakture.dart';
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:knjigovodstvo_app/services/fakture_sa_telefona_service.dart';
+import 'package:knjigovodstvo_app/services/partners_service.dart';
+import 'package:knjigovodstvo_app/services/priprema_fakture.dart';
+import 'package:knjigovodstvo_app/services/uredjaj.dart';
 import 'package:knjigovodstvo_app/stampa/kalkulacija_nabavnih_cijena_pdf.dart';
 import 'package:knjigovodstvo_app/stampa/pdf_zajednicko.dart';
 import 'package:knjigovodstvo_app/stampa/pregled_stampe.dart';
@@ -83,6 +94,13 @@ class _Stavka {
   // ga nemaju, pa je null.
   final String? tip;
 
+  // Šifra artikla kod dobavljača (stavka iz pročitane fakture); šalje se pri
+  // snimanju da server zapamti vezu sa našim artiklom.
+  final String? sifraDobavljaca;
+
+  // Šta korisnik treba provjeriti (nesigurno pročitano, upozorenja servera).
+  final List<String> zaProvjeru;
+
   double zavisniTrosak = 0;
 
   _Stavka({
@@ -94,6 +112,8 @@ class _Stavka {
     required this.kolicina,
     required this.fakturnaCijena,
     this.tip,
+    this.sifraDobavljaca,
+    this.zaProvjeru = const [],
   });
 
   factory _Stavka.izApi(StavkaKalkulacije s) => _Stavka(
@@ -119,6 +139,7 @@ class _Stavka {
     dokument: dokument,
     kolicina: kolicina,
     fakturnaCijena: fakturnaCijena,
+    sifraDobavljaca: sifraDobavljaca,
   );
 }
 
@@ -163,6 +184,20 @@ class DodajKalkulacijuScreen extends StatefulWidget {
 class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
   final FirmaController _firmaController = Get.find<FirmaController>();
   final PurchaseCalculationsService _service = PurchaseCalculationsService();
+  final FaktureSaTelefonaService _telefon = FaktureSaTelefonaService();
+
+  // Računar: prijem faktura slikanih telefonom dok je otvorena nova
+  // kalkulacija (vidi FaktureSaTelefonaService).
+  PrijemSaTelefona? _prijem;
+  bool _citanjeFakture = false;
+  // Faktura podijeljena iz druge aplikacije (Viber, WhatsApp, Mail); čita se
+  // čim se forma učita.
+  FajlFakture? _podijeljena;
+  // Korisnik prevlači fajl preko prozora (drag & drop fakture).
+  bool _prevlacenje = false;
+  final Set<int> _preuzeteFakture = {};
+  final List<FakturaSaTelefona> _naCekanju = [];
+  Timer? _ponovoZaRed;
 
   final datumController = TextEditingController();
   final rcBrController = TextEditingController();
@@ -208,13 +243,16 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
     _firmaId = _firmaController.izabranaFirma.value?.id;
     final argument = Get.arguments;
     _kalkulacijaId = argument is int ? argument : null;
+    _podijeljena = argument is FajlFakture ? argument : null;
     datumController.text = _formatDatum(_datum);
     searchController.addListener(() => setState(() {}));
     _ucitaj();
+    _pokreniPrijemSaTelefona();
   }
 
   @override
   void dispose() {
+    _zaustaviPrijemSaTelefona();
     datumController.dispose();
     rcBrController.dispose();
     prijemnicaBrController.dispose();
@@ -263,6 +301,18 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
             ?.id;
         if (kalkulacija != null) _postaviKalkulaciju(kalkulacija);
       });
+      final podijeljena = _podijeljena;
+      if (podijeljena != null) {
+        _podijeljena = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _procitajFakturu(
+            firmaId,
+            podijeljena.naziv,
+            () async => podijeljena.bajtovi,
+          );
+        });
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _greskaUcitavanja = e.message);
     } finally {
@@ -450,6 +500,491 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
       context,
       'Kopirano iz kalkulacije (faktura ${izvor.brojFakture}): '
       '${dijelovi.join(', ')}.',
+    );
+  }
+
+  // Faktura iz PDF-a ili fotografije: server (AI) je pročita, korisnik
+  // pregleda podatke i preuzme ih u formu. Ništa se ne snima.
+  Future<void> _ucitajFakturu() async {
+    final firmaId = _firmaId;
+    if (firmaId == null) return;
+
+    final vrsta = await showDialog<_VrstaFakture>(
+      context: context,
+      barrierColor: const Color(0x800F172A),
+      builder: (_) => _IzborVrsteFakture(kamera: Uredjaj.jeTelefon),
+    );
+    if (vrsta == null || !mounted) return;
+
+    final String naziv;
+    final Future<Uint8List> Function() bajtovi;
+    if (vrsta == _VrstaFakture.kamera) {
+      // Vlastita kamera sa okvirom za fakturu; vraća isječenu fotografiju.
+      final slika = await SlikanjeFakture.otvori(context);
+      if (slika == null || !mounted) return;
+      naziv = slika.naziv;
+      bajtovi = () async => slika.bajtovi;
+    } else {
+      final List<PlatformFile> izabrani;
+      try {
+        izabrani = switch (vrsta) {
+          _VrstaFakture.pdf => await FilePicker.pickFiles(
+            dialogTitle: 'Izaberite fakturu (PDF)',
+            type: FileType.custom,
+            allowedExtensions: const ['pdf'],
+          ),
+          // Na telefonu se otvara galerija; iPhone fotografije (HEIC) sistem
+          // pretvara u JPEG.
+          _ => await FilePicker.pickFiles(
+            dialogTitle: 'Izaberite fotografiju fakture',
+            type: FileType.image,
+            darwinOptions: const DarwinOptions(
+              assetRepresentationMode: DarwinAssetRepresentationMode.compatible,
+            ),
+          ),
+        };
+      } catch (e) {
+        debugPrint('Izbor fajla nije uspio: $e');
+        if (mounted) _poruka(context, 'Fajl se ne može otvoriti.');
+        return;
+      }
+      if (izabrani.isEmpty || !mounted) return;
+      final fajl = izabrani.first;
+      naziv = fajl.name;
+      bajtovi = fajl.readAsBytes;
+    }
+
+    // Telefon: ako je na računaru otvorena nova kalkulacija, korisnik bira
+    // gdje će fakturu pregledati.
+    if (Uredjaj.jeTelefon) {
+      final odrediste = await _izaberiOdrediste(firmaId);
+      if (odrediste == null || !mounted) return;
+      final racunar = odrediste.racunar;
+      if (racunar != null) {
+        await _posaljiNaRacunar(firmaId, racunar, naziv, bajtovi);
+        return;
+      }
+    }
+
+    await _procitajFakturu(firmaId, naziv, bajtovi);
+  }
+
+  // Faktura prevučena mišem na prozor (PDF ili fotografija): čita se odmah,
+  // bez dijaloga za izbor vrste.
+  bool get _primaFakturu =>
+      _kalkulacijaId == null &&
+      !_ucitavanje &&
+      _greskaUcitavanja == null &&
+      !_cuvanje &&
+      !_citanjeFakture;
+
+  Future<void> _pustenaFaktura(List<DropItem> fajlovi) async {
+    final firmaId = _firmaId;
+    if (firmaId == null || !_primaFakturu) return;
+    final fakture = fajlovi.where((f) {
+      final naziv = f.name.toLowerCase();
+      return ekstenzijeFakture.any((e) => naziv.endsWith('.$e'));
+    }).toList();
+    if (fakture.isEmpty) {
+      _poruka(context, 'Prevucite PDF ili fotografiju fakture (JPG, PNG).');
+      return;
+    }
+    if (fakture.length > 1) {
+      _poruka(context, 'Čita se samo prva faktura (${fakture.first.name}).');
+    }
+    final fajl = fakture.first;
+    await _procitajFakturu(firmaId, fajl.name, fajl.readAsBytes);
+  }
+
+  // Čitanje fakture na serveru, pregled i preuzimanje u formu. Isto za fajl
+  // izabran ovdje i za fakturu stiglu sa telefona.
+  Future<void> _procitajFakturu(
+    int firmaId,
+    String naziv,
+    Future<Uint8List> Function() bajtovi, {
+    String? saTelefona,
+  }) async {
+    _citanjeFakture = true;
+    try {
+      await _procitaj(firmaId, naziv, bajtovi, saTelefona);
+    } finally {
+      _citanjeFakture = false;
+    }
+  }
+
+  Future<void> _procitaj(
+    int firmaId,
+    String naziv,
+    Future<Uint8List> Function() bajtovi,
+    String? saTelefona,
+  ) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    FajlFakture? pripremljen;
+    ProcitanaFaktura? faktura;
+
+    // 503 (servis nedostupan): korisnik bira "Pokušaj ponovo" ili ručni unos.
+    while (faktura == null) {
+      var loaderOtvoren = true;
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          barrierColor: const Color(0x800F172A),
+          builder: (_) => CitanjeFakture(saTelefona: saTelefona),
+        ).whenComplete(() => loaderOtvoren = false),
+      );
+
+      String? greska;
+      var nedostupan = false;
+      try {
+        pripremljen ??= await pripremiFajlFakture(naziv, await bajtovi());
+        faktura = await _service.parseInvoice(
+          firmaId,
+          bajtovi: pripremljen.bajtovi,
+          nazivFajla: pripremljen.naziv,
+        );
+      } on ApiException catch (e) {
+        greska = e.message;
+        // Bez statusa: nema veze sa serverom ili isteklo vrijeme.
+        nedostupan = e.statusCode == 503 || e.statusCode == null;
+        if (pripremljen == null) nedostupan = false;
+      } catch (e) {
+        debugPrint('Čitanje fakture nije uspjelo: $e');
+        greska = 'Faktura se ne može pročitati. Pokušajte ponovo.';
+      } finally {
+        if (loaderOtvoren) navigator.pop();
+      }
+      if (!mounted) return;
+      if (faktura != null) break;
+
+      if (!nedostupan) {
+        _poruka(context, greska ?? 'Faktura se ne može pročitati.');
+        return;
+      }
+      final ponovo = await showDialog<bool>(
+        context: context,
+        barrierColor: const Color(0x800F172A),
+        builder: (context) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          icon: const Icon(
+            Icons.cloud_off_rounded,
+            color: MagacinBoje.narandzasta,
+          ),
+          title: const Text('Čitanje nije uspjelo'),
+          content: Text(
+            '${greska ?? 'Servis za čitanje faktura trenutno nije dostupan.'}'
+            '\n\nMožete pokušati ponovo ili unijeti stavke ručno.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Unesi ručno'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: FilledButton.styleFrom(backgroundColor: _akcent),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Pokušaj ponovo'),
+            ),
+          ],
+        ),
+      );
+      if (ponovo != true || !mounted) return;
+    }
+
+    // Kopija za closure-e ispod (petlja izlazi tek kad je faktura pročitana).
+    final procitana = faktura;
+
+    final rezultat = await showDialog<RezultatFakture>(
+      context: context,
+      barrierColor: const Color(0x800F172A),
+      builder: (_) => PregledFaktureDialog(
+        firmaId: firmaId,
+        faktura: procitana,
+        nazivFajla: naziv,
+        dobavljaci: _dobavljaci,
+        izaberiArtikal: (stavka, trenutni) =>
+            _izaberiArtikalZaFakturu(firmaId, procitana, stavka, trenutni),
+        kreirajDobavljaca: (f) => _kreirajDobavljacaIzFakture(firmaId, f),
+      ),
+    );
+    if (rezultat == null || !mounted) return;
+    _preuzmiFakturu(rezultat);
+  }
+
+  // Telefon: računari ovog korisnika sa otvorenom novom kalkulacijom. Ako
+  // ih nema (ili server ne odgovori brzo), faktura se čita ovdje bez pitanja.
+  Future<_Odrediste?> _izaberiOdrediste(int firmaId) async {
+    List<RacunarNaVezi> racunari;
+    try {
+      racunari = await _telefon
+          .racunariNaVezi(firmaId)
+          .timeout(const Duration(seconds: 5));
+    } catch (e) {
+      debugPrint('Provjera računara nije uspjela: $e');
+      racunari = const [];
+    }
+    if (racunari.isEmpty || !mounted) return const _Odrediste.ovdje();
+
+    return showDialog<_Odrediste>(
+      context: context,
+      barrierColor: const Color(0x800F172A),
+      builder: (_) => _IzborOdredista(racunari: racunari),
+    );
+  }
+
+  Future<void> _posaljiNaRacunar(
+    int firmaId,
+    RacunarNaVezi racunar,
+    String naziv,
+    Future<Uint8List> Function() bajtovi,
+  ) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    var loaderOtvoren = true;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: const Color(0x800F172A),
+        builder: (_) => _SlanjeNaRacunar(racunar: racunar.naziv),
+      ).whenComplete(() => loaderOtvoren = false),
+    );
+
+    String? greska;
+    try {
+      final pripremljen = await pripremiFajlFakture(naziv, await bajtovi());
+      await _telefon.posalji(
+        firmaId,
+        racunarId: racunar.uredjajId,
+        bajtovi: pripremljen.bajtovi,
+        nazivFajla: pripremljen.naziv,
+      );
+    } on ApiException catch (e) {
+      greska = e.message;
+    } catch (e) {
+      debugPrint('Slanje fakture nije uspjelo: $e');
+      greska = 'Slanje nije uspjelo. Pokušajte ponovo.';
+    } finally {
+      if (loaderOtvoren) navigator.pop();
+    }
+    if (!mounted) return;
+
+    _poruka(
+      context,
+      greska ??
+          'Faktura je poslana na ${racunar.naziv}. Kalkulino je čita i '
+              'popunjava kalkulaciju tamo.',
+    );
+  }
+
+  // Računar: dok je otvorena nova kalkulacija, drži socket i čeka fakture
+  // sa telefona (vidi PrijemSaTelefona). Server se ne zove periodično.
+  void _pokreniPrijemSaTelefona() {
+    final firmaId = _firmaId;
+    final auth = Get.find<AuthController>();
+    final korisnikId = auth.user.value?.id;
+    final uredjajId = auth.tokens.value?.sessionId;
+    if (!Uredjaj.jeRacunar ||
+        _kalkulacijaId != null ||
+        firmaId == null ||
+        korisnikId == null ||
+        uredjajId == null) {
+      return;
+    }
+    _prijem = PrijemSaTelefona(
+      firmaId: firmaId,
+      korisnikId: korisnikId,
+      uredjajId: uredjajId,
+      stigla: _stiglaSaTelefona,
+    )..pokreni();
+  }
+
+  void _zaustaviPrijemSaTelefona() {
+    _prijem?.zaustavi();
+    _prijem = null;
+    _ponovoZaRed?.cancel();
+    _ponovoZaRed = null;
+  }
+
+  void _stiglaSaTelefona(FakturaSaTelefona faktura) {
+    if (!mounted ||
+        _preuzeteFakture.contains(faktura.id) ||
+        _naCekanju.any((f) => f.id == faktura.id)) {
+      return;
+    }
+    _naCekanju.add(faktura);
+    _obradiRed();
+  }
+
+  // Ne prekida korisnika: faktura čeka dok forma nije slobodna (učitana,
+  // ne snima se, bez otvorenog dijaloga). Dok nešto čeka, provjera je
+  // lokalna (bez servera) svake 2 s.
+  void _obradiRed() {
+    _ponovoZaRed?.cancel();
+    _ponovoZaRed = null;
+    final firmaId = _firmaId;
+    if (!mounted || firmaId == null || _naCekanju.isEmpty) return;
+
+    final slobodno =
+        !_ucitavanje &&
+        !_cuvanje &&
+        !_citanjeFakture &&
+        (ModalRoute.of(context)?.isCurrent ?? false);
+    if (!slobodno) {
+      _ponovoZaRed = Timer(const Duration(seconds: 2), _obradiRed);
+      return;
+    }
+
+    final faktura = _naCekanju.removeAt(0);
+    _preuzeteFakture.add(faktura.id);
+    unawaited(
+      _procitajFakturu(firmaId, faktura.nazivFajla, () async {
+        final bajtovi = await _telefon.preuzmi(firmaId, faktura.id);
+        unawaited(
+          _telefon.obrisi(firmaId, faktura.id).catchError((Object e) {
+            debugPrint('Brisanje fakture sa servera nije uspjelo: $e');
+          }),
+        );
+        return bajtovi;
+      }, saTelefona: faktura.posiljalac ?? 'telefon').whenComplete(_obradiRed),
+    );
+  }
+
+  // Izbor artikla za stavku fakture (isti dijalog kao "Dodaj artikal"),
+  // sa pročitanom količinom i cijenom.
+  Future<IzborStavke?> _izaberiArtikalZaFakturu(
+    int firmaId,
+    ProcitanaFaktura faktura,
+    ProcitanaStavka stavka,
+    IzborStavke? trenutni,
+  ) async {
+    final dokument = faktura.brojFakture ?? rcBrController.text.trim();
+    final postojeca = trenutni == null
+        ? null
+        : _Stavka(
+            articleId: trenutni.artikal.id!,
+            sifra: trenutni.artikal.sifra,
+            naziv: trenutni.artikal.naziv,
+            jm: trenutni.artikal.jm,
+            dokument: dokument,
+            kolicina: trenutni.kolicina,
+            fakturnaCijena: trenutni.cijena,
+            tip: trenutni.artikal.tip,
+          );
+
+    final nova = await showDialog<_Stavka>(
+      context: context,
+      barrierColor: const Color(0x800F172A),
+      builder: (context) => _ArtikalDialog(
+        firmaId: firmaId,
+        dokument: dokument,
+        stavka: postojeca,
+        tipArtikla: _tipArtiklaZaSkladiste,
+        pocetnaKolicina: stavka.kolicina,
+        pocetnaCijena: stavka.fakturnaCijena,
+      ),
+    );
+    if (nova == null) return null;
+    return IzborStavke(
+      Artikal(
+        id: nova.articleId,
+        sifra: nova.sifra,
+        naziv: nova.naziv,
+        jm: nova.jm,
+        tip: nova.tip,
+      ),
+      nova.kolicina,
+      nova.fakturnaCijena,
+    );
+  }
+
+  // Dobavljač sa fakture koji nije u šifarniku: kreira se jednim klikom iz
+  // pregleda fakture i odmah dodaje u listu dobavljača ove forme.
+  Future<Partner> _kreirajDobavljacaIzFakture(
+    int firmaId,
+    ProcitanaFaktura f,
+  ) async {
+    final novi = await PartnersService().createPartner(
+      firmaId,
+      VrstaPartnera.dobavljac,
+      Partner(
+        id: 0,
+        naziv: f.dobavljacNaziv!,
+        pib: f.dobavljacPib,
+        pdvBroj: f.dobavljacPdv,
+        adresa: f.dobavljacAdresa,
+      ),
+    );
+    if (mounted) {
+      setState(() {
+        _dobavljaci = [..._dobavljaci.where((d) => d.id != novi.id), novi]
+          ..sort(
+            (a, b) => a.naziv.toLowerCase().compareTo(b.naziv.toLowerCase()),
+          );
+      });
+    }
+    return novi;
+  }
+
+  void _preuzmiFakturu(RezultatFakture rezultat) {
+    final f = rezultat.faktura;
+    final dokument = f.brojFakture ?? rcBrController.text.trim();
+    final dobavljacId = rezultat.dobavljac?.id ?? f.supplierId;
+    final dobavljacNadjen =
+        dobavljacId != null && _dobavljaci.any((d) => d.id == dobavljacId);
+
+    // Datum kalkulacije: datum prometa, inače datum fakture (ako godina nije
+    // zaključena).
+    final datum = f.datumPrometa ?? f.datum;
+    final datumPreuzet =
+        datum != null && !PoslovneGodineController.zakljucenDatum(datum);
+
+    setState(() {
+      if (dobavljacNadjen) _dobavljacId = dobavljacId;
+      if (f.brojFakture != null) rcBrController.text = f.brojFakture!;
+      if (datumPreuzet) {
+        _datum = datum;
+        datumController.text = _formatDatum(datum);
+      }
+      if (f.prevoz > 0) prevozController.text = _format(f.prevoz);
+      if (f.spedicija > 0) spedicijaController.text = _format(f.spedicija);
+      if (f.carina > 0) carinaController.text = _format(f.carina);
+
+      stavke.addAll(
+        rezultat.stavke.map(
+          (p) => _Stavka(
+            articleId: p.artikal.id!,
+            sifra: p.artikal.sifra,
+            naziv: p.artikal.naziv,
+            jm: p.artikal.jm,
+            dokument: dokument,
+            kolicina: p.kolicina,
+            fakturnaCijena: p.cijena,
+            tip: p.artikal.tip,
+            sifraDobavljaca: p.sifraDobavljaca,
+            zaProvjeru: p.zaProvjeru,
+          ),
+        ),
+      );
+      _greska = null;
+      _preracunaj();
+    });
+
+    final n = rezultat.stavke.length;
+    final zaProvjeru = rezultat.stavke.where((p) => p.zaProvjeru.isNotEmpty);
+    _poruka(
+      context,
+      [
+        n == 0
+            ? 'Preuzeto zaglavlje fakture.'
+            : 'Preuzeto iz fakture: $n ${n == 1 ? 'stavka' : 'stavki'}.',
+        if (!dobavljacNadjen) 'Izaberite dobavljača.',
+        if (zaProvjeru.isNotEmpty)
+          'Provjerite stavke označene žutim znakom (${zaProvjeru.length}).',
+      ].join(' '),
     );
   }
 
@@ -1131,15 +1666,23 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      s.naziv,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: MagacinBoje.naslov,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            s.naziv,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: MagacinBoje.naslov,
+                            ),
+                          ),
+                        ),
+                        if (s.zaProvjeru.isNotEmpty)
+                          _OznakaProvjere(s.zaProvjeru),
+                      ],
                     ),
                     const SizedBox(height: 3),
                     Row(
@@ -1390,15 +1933,24 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            stavke[i].naziv,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: MagacinBoje.naslov,
-                            ),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  stavke[i].naziv,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: MagacinBoje.naslov,
+                                  ),
+                                ),
+                              ),
+                              if (stavke[i].zaProvjeru.isNotEmpty)
+                                _OznakaProvjere(stavke[i].zaProvjeru),
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(
@@ -2001,9 +2553,30 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
             visina: 42,
             onTap: _cuvanje ? null : _stampaj,
           );
-    if (_samoPregled || kompaktno) return [stampaj];
+    // Nova kalkulacija (još nije snimljena) se ne štampa; umjesto toga se
+    // nudi čitanje fakture iz PDF-a ili fotografije.
+    final Widget prvo = _kalkulacijaId != null
+        ? stampaj
+        : kompaktno
+        ? IkonaAkcija(
+            ikona: Icons.document_scanner_rounded,
+            poruka: 'Učitaj fakturu',
+            boja: _akcent,
+            onTap: _cuvanje ? null : _ucitajFakturu,
+          )
+        : Tooltip(
+            message: 'Pročitaj podatke iz PDF-a ili fotografije fakture',
+            child: GlatkoDugme(
+              tekst: 'Učitaj fakturu',
+              ikona: Icons.document_scanner_rounded,
+              vrsta: VrstaDugmeta.sekundarno,
+              visina: 42,
+              onTap: _cuvanje ? null : _ucitajFakturu,
+            ),
+          );
+    if (_samoPregled || kompaktno) return [prvo];
     return [
-      stampaj,
+      prvo,
       GlatkoDugme(
         tekst: 'Odustani',
         vrsta: VrstaDugmeta.sekundarno,
@@ -2312,7 +2885,7 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
             final mozeCuvati =
                 !_ucitavanje && _greskaUcitavanja == null && !_samoPregled;
 
-            return Column(
+            final forma = Column(
               children: [
                 _gornjaTraka(siroko: siroko),
                 Expanded(
@@ -2329,7 +2902,81 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
                 if (!siroko && mozeCuvati) _donjaTraka(),
               ],
             );
+
+            // Drop se prima samo dok je ova forma na vrhu (ne ispod dijaloga).
+            final naVrhu = ModalRoute.of(context)?.isCurrent ?? true;
+            final prima = _primaFakturu && naVrhu;
+            return DropTarget(
+              enable: prima,
+              onDragEntered: (_) => setState(() => _prevlacenje = true),
+              onDragExited: (_) => setState(() => _prevlacenje = false),
+              onDragDone: (d) {
+                setState(() => _prevlacenje = false);
+                _pustenaFaktura(d.files);
+              },
+              child: Stack(
+                children: [
+                  forma,
+                  if (_prevlacenje && prima)
+                    const Positioned.fill(child: _PustiFakturu()),
+                ],
+              ),
+            );
           },
+        ),
+      ),
+    );
+  }
+}
+
+// Prekrivač dok se faktura prevlači preko prozora.
+class _PustiFakturu extends StatelessWidget {
+  const _PustiFakturu();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        color: const Color(0xCC0F172A),
+        padding: const EdgeInsets.all(24),
+        child: Center(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 440),
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 36),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: akcentAplikacije, width: 2),
+            ),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.file_download_rounded,
+                  size: 48,
+                  color: akcentAplikacije,
+                ),
+                SizedBox(height: 14),
+                Text(
+                  'Pustite fakturu ovdje',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: MagacinBoje.naslov,
+                  ),
+                ),
+                SizedBox(height: 6),
+                Text(
+                  'PDF ili fotografija — Kalkulino je odmah čita.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: MagacinBoje.priguseno,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -2340,6 +2987,28 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
 // DIJALOG: izbor artikla, dokument, količina i fakturna cijena
 // GET /companies/{company}/purchase-calculations/articles?search=...
 // ======================================================================
+// Žuta oznaka uz stavku preuzetu iz fakture koju treba provjeriti.
+class _OznakaProvjere extends StatelessWidget {
+  final List<String> razlozi;
+
+  const _OznakaProvjere(this.razlozi);
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: razlozi.join('\n'),
+      child: const Padding(
+        padding: EdgeInsets.only(left: 6),
+        child: Icon(
+          Icons.warning_amber_rounded,
+          size: 16,
+          color: Color(0xFFF59E0B),
+        ),
+      ),
+    );
+  }
+}
+
 class _ArtikalDialog extends StatefulWidget {
   final int firmaId;
   final String dokument;
@@ -2347,11 +3016,17 @@ class _ArtikalDialog extends StatefulWidget {
   // Ako je zadat, nude se samo artikli tog tipa (prema skladištu kalkulacije).
   final String? tipArtikla;
 
+  // Stavka sa fakture: pročitana količina i cijena.
+  final double? pocetnaKolicina;
+  final double? pocetnaCijena;
+
   const _ArtikalDialog({
     required this.firmaId,
     required this.dokument,
     this.stavka,
     this.tipArtikla,
+    this.pocetnaKolicina,
+    this.pocetnaCijena,
   });
 
   @override
@@ -2381,11 +3056,13 @@ class _ArtikalDialogState extends State<_ArtikalDialog> {
     dokumentController = TextEditingController(
       text: s?.dokument ?? widget.dokument,
     );
+    final kolicina = s?.kolicina ?? widget.pocetnaKolicina;
+    final cijena = s?.fakturnaCijena ?? widget.pocetnaCijena;
     kolicinaController = TextEditingController(
-      text: s == null ? '' : _format4(s.kolicina),
+      text: kolicina == null ? '' : _format4(kolicina),
     );
     fakturnaController = TextEditingController(
-      text: s == null ? '' : _format4(s.fakturnaCijena),
+      text: cijena == null ? '' : _format4(cijena),
     );
     if (s != null) {
       _artikal = Artikal(
@@ -2423,6 +3100,7 @@ class _ArtikalDialogState extends State<_ArtikalDialog> {
     });
 
     try {
+      // Server traži dio šifre, naziva ili ID (#40) i sam sortira.
       final artikli = await _service.searchArticles(
         widget.firmaId,
         search: pretragaController.text,
@@ -2476,6 +3154,7 @@ class _ArtikalDialogState extends State<_ArtikalDialog> {
         kolicina: _parse(kolicinaController.text),
         fakturnaCijena: _parse(fakturnaController.text),
         tip: artikal.tip ?? widget.stavka?.tip,
+        sifraDobavljaca: widget.stavka?.sifraDobavljaca,
       ),
     );
   }
@@ -2682,7 +3361,7 @@ class _ArtikalDialogState extends State<_ArtikalDialog> {
               color: MagacinBoje.naslov,
             ),
             decoration: dekoracijaPolja(
-              hint: 'Pretraži po nazivu…',
+              hint: 'Pretraži po šifri ili nazivu…',
               ikona: Icons.search_rounded,
             ),
           ),
@@ -3006,6 +3685,333 @@ class _HoverIzborState extends State<_HoverIzbor> {
             ),
           ),
           child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+enum _VrstaFakture { kamera, pdf, slika }
+
+// Gdje se pregleda faktura izabrana na telefonu: ovdje ili na računaru.
+class _Odrediste {
+  final RacunarNaVezi? racunar;
+
+  const _Odrediste.ovdje() : racunar = null;
+  const _Odrediste.na(RacunarNaVezi this.racunar);
+}
+
+// Izbor prije učitavanja fakture: PDF dokument ili fotografija (na telefonu
+// i slikanje kamerom).
+class _IzborVrsteFakture extends StatelessWidget {
+  final bool kamera;
+
+  const _IzborVrsteFakture({this.kamera = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final usko = MediaQuery.sizeOf(context).width < 520;
+
+    Widget opcija(
+      _VrstaFakture vrsta,
+      IconData ikona,
+      Color boja,
+      String naslov,
+      String opis,
+    ) => _OpcijaFakture(
+      ikona: ikona,
+      boja: boja,
+      naslov: naslov,
+      opis: opis,
+      onTap: () => Navigator.of(context).pop(vrsta),
+    );
+
+    final pdf = opcija(
+      _VrstaFakture.pdf,
+      Icons.picture_as_pdf_rounded,
+      MagacinBoje.crvena,
+      'PDF dokument',
+      'Faktura dobijena mejlom ili sačuvana na računaru',
+    );
+    final slika = opcija(
+      _VrstaFakture.slika,
+      kamera ? Icons.photo_library_rounded : Icons.photo_camera_rounded,
+      _akcent,
+      kamera ? 'Iz galerije' : 'Fotografija',
+      'Slikana faktura iz galerije (JPG, PNG)',
+    );
+    final opcije = [
+      if (kamera)
+        opcija(
+          _VrstaFakture.kamera,
+          Icons.photo_camera_rounded,
+          MagacinBoje.zelena,
+          'Uslikaj fakturu',
+          'Otvori kameru i slikaj fakturu sada',
+        ),
+      pdf,
+      slika,
+    ];
+
+    return Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: EdgeInsets.all(usko ? 16 : 32),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Učitaj fakturu',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: MagacinBoje.naslov,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Zatvori',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                    color: MagacinBoje.priguseno,
+                  ),
+                ],
+              ),
+              const Text(
+                'Kalkulino će pročitati fakturu i popuniti kalkulaciju.',
+                style: TextStyle(fontSize: 13, color: MagacinBoje.priguseno),
+              ),
+              const SizedBox(height: 16),
+              if (usko)
+                for (final (i, o) in opcije.indexed) ...[
+                  if (i > 0) const SizedBox(height: 10),
+                  o,
+                ]
+              else
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, o) in opcije.indexed) ...[
+                        if (i > 0) const SizedBox(width: 12),
+                        Expanded(child: o),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OpcijaFakture extends StatefulWidget {
+  final IconData ikona;
+  final Color boja;
+  final String naslov;
+  final String opis;
+  final VoidCallback onTap;
+
+  const _OpcijaFakture({
+    required this.ikona,
+    required this.boja,
+    required this.naslov,
+    required this.opis,
+    required this.onTap,
+  });
+
+  @override
+  State<_OpcijaFakture> createState() => _OpcijaFaktureState();
+}
+
+class _OpcijaFaktureState extends State<_OpcijaFakture> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final boja = widget.boja;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: hoverTrajanje,
+          curve: hoverKriva,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: _hover ? hoverNijansa(boja, 0.06) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: _hover ? boja.withValues(alpha: 0.5) : MagacinBoje.linija,
+              width: 1.4,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: boja.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(widget.ikona, color: boja, size: 26),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      widget.naslov,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: MagacinBoje.naslov,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      widget.opis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: MagacinBoje.priguseno,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Telefon: na računaru je otvorena nova kalkulacija; faktura se može
+// pregledati tamo ili ovdje.
+class _IzborOdredista extends StatelessWidget {
+  final List<RacunarNaVezi> racunari;
+
+  const _IzborOdredista({required this.racunari});
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Gdje da prikažem fakturu?',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: MagacinBoje.naslov,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Zatvori',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                    color: MagacinBoje.priguseno,
+                  ),
+                ],
+              ),
+              const Text(
+                'Na računaru imate otvorenu novu kalkulaciju. Kalkulino '
+                'može tamo pročitati fakturu i popuniti je.',
+                style: TextStyle(fontSize: 13, color: MagacinBoje.priguseno),
+              ),
+              const SizedBox(height: 16),
+              for (final r in racunari) ...[
+                _OpcijaFakture(
+                  ikona: Icons.desktop_mac_rounded,
+                  boja: _akcent,
+                  naslov: 'Na računaru (${r.naziv})',
+                  opis: 'Pregled i popunjavanje kalkulacije na velikom ekranu',
+                  onTap: () => Navigator.of(context).pop(_Odrediste.na(r)),
+                ),
+                const SizedBox(height: 10),
+              ],
+              _OpcijaFakture(
+                ikona: Icons.phone_iphone_rounded,
+                boja: MagacinBoje.zelena,
+                naslov: 'Ovdje na telefonu',
+                opis: 'Pročitaj fakturu i preuzmi podatke ovdje',
+                onTap: () =>
+                    Navigator.of(context).pop(const _Odrediste.ovdje()),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SlanjeNaRacunar extends StatelessWidget {
+  final String racunar;
+
+  const _SlanjeNaRacunar({required this.racunar});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 26, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 34,
+                height: 34,
+                child: CircularProgressIndicator(
+                  strokeWidth: 3,
+                  color: _akcent,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Šaljem fakturu na $racunar…',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: MagacinBoje.naslov,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

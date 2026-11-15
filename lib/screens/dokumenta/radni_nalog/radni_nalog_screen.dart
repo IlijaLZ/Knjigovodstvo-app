@@ -9,6 +9,7 @@ import 'package:knjigovodstvo_app/izvoz/excel_izvoz.dart';
 import 'package:knjigovodstvo_app/models/auth_models.dart';
 import 'package:knjigovodstvo_app/models/work_order.dart';
 import 'package:knjigovodstvo_app/routes/app_routes.dart';
+import 'package:knjigovodstvo_app/screens/dokumenta/radni_nalog/dodaj_radni_nalog.dart';
 import 'package:knjigovodstvo_app/services/work_orders_service.dart';
 import 'package:knjigovodstvo_app/widgets/logo.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
@@ -62,10 +63,11 @@ const List<(String, int)> _kolone = [
   ('Broj naloga', 16),
   ('Status', 14),
   ('Datum', 11),
-  ('Kupac', 20),
-  ('Izdao / potpisao', 17),
+  ('Kupac', 18),
+  ('Izdao / potpisao', 15),
   ('Proizvoda', 10),
-  ('', 16),
+  // Do četiri ikone akcija (34 px + razmak) na najmanjoj širini tabele.
+  ('', 20),
 ];
 
 // Lista radnih naloga izabrane firme: GET /companies/{company}/work-orders
@@ -197,6 +199,17 @@ class _RadniNalogScreenState extends State<RadniNalogScreen> {
     if (sacuvano != true || !mounted) return;
     _ucitaj(nalog == null ? 1 : _stranica);
     _poruka(context, 'Radni nalog je sačuvan.');
+  }
+
+  // Novi nalog popunjen podacima postojećeg (i izdatog) naloga.
+  Future<void> _kopiraj(RadniNalog nalog) async {
+    final sacuvano = await Get.toNamed(
+      AppRoutes.dodajRadniNalog,
+      arguments: KopijaRadnogNaloga(nalog.id),
+    );
+    if (sacuvano != true || !mounted) return;
+    _ucitaj(1);
+    _poruka(context, 'Kopija naloga ${nalog.broj} je sačuvana.');
   }
 
   Future<bool> _potvrdi({
@@ -444,6 +457,13 @@ class _RadniNalogScreenState extends State<RadniNalogScreen> {
           poruka: samoPregled ? 'Pregled' : 'Izmijeni',
           boja: _akcent,
           onTap: () => _otvori(n),
+        ),
+        const SizedBox(width: 6),
+        IkonaAkcija(
+          ikona: Icons.copy_all_rounded,
+          poruka: 'Kopiraj kao novi',
+          boja: _akcent,
+          onTap: () => _kopiraj(n),
         ),
         if (!samoPregled) ...[
           const SizedBox(width: 6),

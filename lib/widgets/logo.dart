@@ -127,10 +127,21 @@ enum PozaZeca {
   // Kuca po kalkulatoru (učitavanje, priprema).
   racuna('assets/logo/zec_racuna.png'),
   // Prekrštene ruke (greška, brisanje).
-  ruke('assets/logo/zec_ruke.png');
+  ruke('assets/logo/zec_ruke.png'),
+  // Čita fakturu kroz lupu (čitanje fakture iz PDF-a/fotografije). Dok
+  // slika ne postoji, prikazuje se poza "računa".
+  citaFakturu('assets/logo/zec_cita_fakturu.png', zamjena: racuna),
+  // Animacija: provlači fakturu kroz šape (iznad je sve više papira, ispod
+  // sve manje). Animirani WebP; bez njega ostaje mirna slika.
+  citaFakturuAnimacija(
+    'assets/logo/zec_cita_fakturu_anim.webp',
+    zamjena: citaFakturu,
+  );
 
   final String slika;
-  const PozaZeca(this.slika);
+  // Poza koja se prikazuje ako slika ove poze još nije dodata.
+  final PozaZeca? zamjena;
+  const PozaZeca(this.slika, {this.zamjena});
 }
 
 class Zec extends StatelessWidget {
@@ -146,6 +157,9 @@ class Zec extends StatelessWidget {
       height: visina,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.medium,
+      errorBuilder: (context, error, stack) => poza.zamjena == null
+          ? SizedBox(height: visina)
+          : Zec(poza.zamjena!, visina: visina),
     );
   }
 }

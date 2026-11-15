@@ -140,8 +140,16 @@ class _StavkaArtikla {
   }
 }
 
-// Novi radni nalog (bez argumenta) ili izmjena postojećeg: Get.arguments je
-// id naloga. Izdat nalog se samo pregleda.
+// Argument rute za "Kopiraj kao novi": forma se puni kupcem, potpisima i
+// proizvodima postojećeg naloga, a snima se kao nov nalog (bez broja, sa
+// današnjim datumom, materijal po trenutnom normativu i cijenama).
+class KopijaRadnogNaloga {
+  final int nalogId;
+  const KopijaRadnogNaloga(this.nalogId);
+}
+
+// Novi radni nalog (bez argumenta), izmjena postojećeg (Get.arguments je id
+// naloga) ili kopija (KopijaRadnogNaloga). Izdat nalog se samo pregleda.
 class DodajRadniNalog extends StatefulWidget {
   const DodajRadniNalog({super.key});
 
@@ -164,6 +172,11 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
   int? _firmaId;
   int? _nalogId;
   RadniNalog? _nalog;
+
+  // Id naloga koji se kopira (dok se kopija ne snimi) i njegov broj za
+  // obavještenje na vrhu forme.
+  int? _kopijaOd;
+  String? _kopijaBroj;
 
   DateTime _datum = DateTime.now();
   List<Kupac> _kupci = [];
@@ -193,6 +206,7 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
     _firmaId = _firmaController.izabranaFirma.value?.id;
     final argument = Get.arguments;
     _nalogId = argument is int ? argument : null;
+    _kopijaOd = argument is KopijaRadnogNaloga ? argument.nalogId : null;
     datumController.text = _formatDatum(_datum);
     _ucitaj();
   }
@@ -226,11 +240,15 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
 
     try {
       final kupci = _service.fetchCustomers(firmaId);
-      final nalog = _nalogId == null
+      final kopija = _kopijaOd != null;
+      final izvorId = _kopijaOd ?? _nalogId;
+      final nalog = izvorId == null
           ? null
-          : await _service.fetchWorkOrder(firmaId, _nalogId!);
+          : await _service.fetchWorkOrder(firmaId, izvorId);
       final (noveStavke, upozorenja) = nalog == null
           ? (<_StavkaArtikla>[], <String>[])
+          : kopija
+          ? await _stavkeZaKopiju(firmaId, nalog)
           : await _stavkeIz(firmaId, nalog);
 
       final listaKupaca = await kupci;
@@ -244,7 +262,11 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
       setState(() {
         _kupci = listaKupaca;
         _upozorenja = upozorenja;
-        if (nalog != null) _postaviNalog(nalog, noveStavke);
+        if (nalog != null) {
+          kopija
+              ? _postaviKopiju(nalog, noveStavke)
+              : _postaviNalog(nalog, noveStavke);
+        }
       });
     } on ApiException catch (e) {
       if (mounted) setState(() => _greskaUcitavanja = e.message);
@@ -271,12 +293,100 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
       ];
     }
 
+    _zamijeniStavke(noveStavke);
+  }
+
+  void _zamijeniStavke(List<_StavkaArtikla> noveStavke) {
     for (final stavka in stavke) {
       stavka.dispose();
     }
     stavke
       ..clear()
       ..addAll(noveStavke);
+  }
+
+  // Kopija: nalog još ne postoji na serveru. Broj se unosi ponovo (mora biti
+  // jedinstven), datum je današnji.
+  void _postaviKopiju(RadniNalog izvor, List<_StavkaArtikla> noveStavke) {
+    _nalog = null;
+    _nalogId = null;
+    _kopijaBroj = izvor.broj;
+    _datum = DateTime.now();
+    datumController.text = _formatDatum(_datum);
+    brojController.clear();
+    izdaoController.text = izvor.izdao ?? '';
+    potpisaoController.text = izvor.potpisao ?? '';
+
+    final kupacId = izvor.customerId;
+    final kupacPostoji = _kupci.any((k) => k.id == kupacId);
+    _kupacId = kupacPostoji ? kupacId : null;
+    if (kupacId != null && !kupacPostoji) {
+      _upozorenja = [
+        ..._upozorenja,
+        'Kupac ${izvor.kupac ?? '#$kupacId'} više ne postoji u šifarniku. '
+            'Izaberite kupca za novi nalog.',
+      ];
+    }
+
+    _zamijeniStavke(noveStavke);
+  }
+
+  // Proizvodi i količine za kopiju, sa trenutnim normativom i cijenama.
+  // Ručno izmijenjene i stvarno izdate količine se ne prenose.
+  Future<(List<_StavkaArtikla>, List<String>)> _stavkeZaKopiju(
+    int firmaId,
+    RadniNalog izvor,
+  ) async {
+    final stavkeTrebovanja = izvor.trebovanje?.stavke ?? const [];
+    final upozorenja = <String>[];
+
+    final artikli = await Future.wait(
+      stavkeTrebovanja.map((s) async {
+        try {
+          return await _articlesService.fetchArticle(firmaId, s.articleId);
+        } on ApiException catch (e) {
+          if (e.statusCode == 404) return null;
+          rethrow;
+        }
+      }),
+    );
+
+    final stavke = <_StavkaArtikla>[];
+    for (var i = 0; i < stavkeTrebovanja.length; i++) {
+      final s = stavkeTrebovanja[i];
+      final artikal = artikli[i];
+      if (artikal == null) {
+        upozorenja.add(
+          'Proizvod ${s.naziv} više ne postoji u šifarniku, pa nije kopiran.',
+        );
+        continue;
+      }
+      stavke.add(_StavkaArtikla(artikal: artikal, kolicina: s.kolicina));
+    }
+
+    final imaRucnih =
+        !izvor.jeIzdat &&
+        stavkeTrebovanja.any((s) => s.materijali.any((m) => m.izdato != null));
+    if (imaRucnih) {
+      upozorenja.add(
+        'Ručno upisane izdate količine iz naloga ${izvor.broj} nisu '
+        'kopirane; materijal je obračunat po normativu.',
+      );
+    }
+
+    return (stavke, upozorenja);
+  }
+
+  // Iz pregleda (izdat ili zaključen nalog) forma prelazi u kopiju.
+  void _kopirajKaoNovi() {
+    final izvor = _nalogId;
+    if (izvor == null || _cuvanje) return;
+    setState(() {
+      _kopijaOd = izvor;
+      _greska = null;
+      _upozorenja = [];
+    });
+    _ucitaj();
   }
 
   // Stavke naloga iz trebovanja. Artikli se učitavaju zbog cijena i aktuelnog
@@ -492,6 +602,9 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
       _promijenjeno = true;
       _nalog = nalog;
       _nalogId = nalog.id;
+      // Kopija je sad pravi nalog; "Pokušaj ponovo" ne smije kopirati opet.
+      _kopijaOd = null;
+      _kopijaBroj = null;
       return nalog;
     } on ApiException catch (e) {
       if (mounted) setState(() => _greska = e);
@@ -1978,9 +2091,30 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
             visina: 42,
             onTap: _cuvanje ? null : _stampaj,
           );
-    if (_samoPregled || kompaktno) return [stampaj];
+    final kopiraj = kompaktno
+        ? IkonaAkcija(
+            ikona: Icons.copy_all_rounded,
+            poruka: 'Kopiraj kao novi',
+            boja: _akcent,
+            onTap: _cuvanje ? null : _kopirajKaoNovi,
+          )
+        : GlatkoDugme(
+            tekst: 'Kopiraj kao novi',
+            ikona: Icons.copy_all_rounded,
+            vrsta: VrstaDugmeta.sekundarno,
+            visina: 42,
+            onTap: _cuvanje ? null : _kopirajKaoNovi,
+          );
+    // Nov nalog (još nije snimljen) se ne štampa.
+    final nov = _nalogId == null;
+    if (_samoPregled) {
+      return [
+        if (!nov) ...[kopiraj, stampaj],
+      ];
+    }
+    if (kompaktno) return [if (!nov) stampaj];
     return [
-      stampaj,
+      if (!nov) stampaj,
       GlatkoDugme(
         tekst: 'Odustani',
         vrsta: VrstaDugmeta.sekundarno,
@@ -2006,7 +2140,11 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
 
   Widget _gornjaTraka({required bool siroko}) {
     final n = _nalog;
-    final naslov = n == null ? 'Novi radni nalog' : 'Radni nalog ${n.broj}';
+    final naslov = n != null
+        ? 'Radni nalog ${n.broj}'
+        : _kopijaBroj != null
+        ? 'Kopija naloga $_kopijaBroj'
+        : 'Novi radni nalog';
 
     return Container(
       decoration: const BoxDecoration(
@@ -2170,6 +2308,35 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                       color: Color(0xFF075985),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
+        if (_kopijaBroj != null && _nalogId == null) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: _akcentSvijetlo,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: hoverNijansa(_akcent, 0.3)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.copy_all_rounded, color: _akcent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Kopija naloga ${_kopijaBroj!.isEmpty ? '' : '$_kopijaBroj '}'
+                    '— unesite broj novog naloga. Materijal je obračunat po '
+                    'trenutnom normativu i cijenama.',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: _akcentTamni,
                     ),
                   ),
                 ),

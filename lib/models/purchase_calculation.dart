@@ -171,20 +171,27 @@ class StavkaKalkulacijeZahtjev {
   final double kolicina;
   final double fakturnaCijena;
 
+  // Šifra artikla kod dobavljača (iz pročitane fakture). Server pamti vezu
+  // šifra dobavljača → naš artikal, pa ga sljedeći put sam prepozna.
+  final String? sifraDobavljaca;
+
   const StavkaKalkulacijeZahtjev({
     required this.articleId,
     this.dokument,
     required this.kolicina,
     required this.fakturnaCijena,
+    this.sifraDobavljaca,
   });
 
   Map<String, dynamic> toJson() {
     final dok = dokument?.trim() ?? '';
+    final sifra = sifraDobavljaca?.trim() ?? '';
     return {
       'article_id': articleId,
       'document': dok.isEmpty ? null : dok,
       'quantity': kolicina,
       'invoice_price': fakturnaCijena,
+      if (sifra.isNotEmpty) 'supplier_code': sifra,
     };
   }
 }

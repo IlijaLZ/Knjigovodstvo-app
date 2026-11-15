@@ -7,15 +7,12 @@ import '../../controllers/firma_controller.dart';
 import '../../controllers/navigation_controller.dart';
 import '../../controllers/niske_zalihe_controller.dart';
 import '../../models/article.dart';
+import '../../models/dashboard.dart';
 import '../../models/auth_models.dart';
-import '../../models/partner.dart';
 import '../../models/purchase_calculation.dart';
 import '../../models/stock.dart';
 import '../../models/work_order.dart';
-import '../../services/partners_service.dart';
-import '../../services/purchase_calculations_service.dart';
-import '../../services/stocks_service.dart';
-import '../../services/work_orders_service.dart';
+import '../../services/dashboard_service.dart';
 import '../../widgets/logo.dart';
 import '../../widgets/magacin_ui.dart';
 
@@ -107,11 +104,7 @@ class PocetnaScreen extends StatefulWidget {
 
 class _PocetnaScreenState extends State<PocetnaScreen> {
   final FirmaController _firmaController = Get.find<FirmaController>();
-  final PurchaseCalculationsService _kalkulacijeService =
-      PurchaseCalculationsService();
-  final WorkOrdersService _naloziService = WorkOrdersService();
-  final StocksService _stanjaService = StocksService();
-  final PartnersService _partneriService = PartnersService();
+  final DashboardService _dashboardService = DashboardService();
 
   late final Worker _firmaWorker;
 
@@ -177,33 +170,19 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
 
     try {
       unawaited(_niske.osvjezi());
-      final rezultati = await Future.wait([
-        _ucitajMagacine(firma.id),
-        _naloziService.fetchWorkOrders(firma.id),
-        _naloziService.fetchWorkOrders(firma.id, status: statusNacrt),
-        _kalkulacijeService.fetchCalculations(firma.id),
-        _kalkulacijeService.fetchCalculations(
-          firma.id,
-          status: statusKalkulacijeNacrt,
-        ),
-        _partneriService.fetchPartners(firma.id, VrstaPartnera.dobavljac),
-        _partneriService.fetchPartners(firma.id, VrstaPartnera.kupac),
-      ]);
+      final pregled = await _dashboardService.fetchDashboard(firma.id);
       if (!mounted || zahtjev != _zahtjev) return;
 
-      final nalozi = rezultati[1] as StranicaNaloga;
-      final kalkulacije = rezultati[3] as StranicaKalkulacija;
-
       setState(() {
-        _magacini = rezultati[0] as List<_Magacin>;
-        _zadnjiNalozi = nalozi.nalozi.take(5).toList();
-        _naloziUkupno = nalozi.ukupno;
-        _naloziNacrt = (rezultati[2] as StranicaNaloga).ukupno;
-        _zadnjeKalkulacije = kalkulacije.kalkulacije.take(5).toList();
-        _kalkulacijeUkupno = kalkulacije.ukupno;
-        _kalkulacijeNacrt = (rezultati[4] as StranicaKalkulacija).ukupno;
-        _dobavljaci = (rezultati[5] as StranicaPartnera).ukupno;
-        _kupci = (rezultati[6] as StranicaPartnera).ukupno;
+        _magacini = _magaciniIzPregleda(pregled.skladista);
+        _zadnjiNalozi = pregled.radniNalozi.zadnji.take(5).toList();
+        _naloziUkupno = pregled.radniNalozi.ukupno;
+        _naloziNacrt = pregled.radniNalozi.nacrti;
+        _zadnjeKalkulacije = pregled.kalkulacije.zadnji.take(5).toList();
+        _kalkulacijeUkupno = pregled.kalkulacije.ukupno;
+        _kalkulacijeNacrt = pregled.kalkulacije.nacrti;
+        _dobavljaci = pregled.dobavljaci;
+        _kupci = pregled.kupci;
       });
     } on ApiException catch (e) {
       if (!mounted || zahtjev != _zahtjev) return;
@@ -218,53 +197,16 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
     }
   }
 
-  // Ukupna vrijednost zaliha po skladištu.
-  Future<List<_Magacin>> _ucitajMagacine(int firmaId) async {
-    final skladista = await _kalkulacijeService.fetchWarehouses(firmaId);
-    return _vrijednostiMagacina(firmaId, skladista);
-  }
-
-  // Sabira vrijednost svih stavki stanja na skladištu (sve stranice).
-  Future<double> _vrijednostSkladista(int firmaId, int skladisteId) async {
-    var suma = 0.0;
-    var stranica = 1;
-    var zadnja = 1;
-    do {
-      final s = await _stanjaService.fetchStocks(
-        firmaId,
-        warehouseId: skladisteId,
-        page: stranica,
-        perPage: 100,
+  // Tri magacina u redoslijedu toka robe; prvo skladište svakog tipa.
+  List<_Magacin> _magaciniIzPregleda(List<SkladisteNaPocetnoj> skladista) {
+    return _tipoviSkladista.map((tip) {
+      final skladiste = skladista.where((s) => s.tip == tip).firstOrNull;
+      return _Magacin(
+        tip: tip,
+        naziv: skladiste?.naziv ?? nazivSkladista(tip, ''),
+        vrijednost: skladiste?.vrijednost ?? 0,
       );
-      suma += s.stanja.fold<double>(0, (z, st) => z + st.vrijednost);
-      zadnja = s.zadnjaStranica;
-      stranica++;
-    } while (stranica <= zadnja);
-    return suma;
-  }
-
-  Future<List<_Magacin>> _vrijednostiMagacina(
-    int firmaId,
-    List<Skladiste> skladista,
-  ) {
-    return Future.wait(
-      _tipoviSkladista.map((tip) async {
-        final skladiste = skladista.where((s) => s.tip == tip).firstOrNull;
-        if (skladiste == null) {
-          return _Magacin(
-            tip: tip,
-            naziv: nazivSkladista(tip, ''),
-            vrijednost: 0,
-          );
-        }
-
-        return _Magacin(
-          tip: tip,
-          naziv: skladiste.naziv,
-          vrijednost: await _vrijednostSkladista(firmaId, skladiste.id),
-        );
-      }),
-    );
+    }).toList();
   }
 
   // Broj dokumenata vezanih za magacin, za podnožje kartice.
