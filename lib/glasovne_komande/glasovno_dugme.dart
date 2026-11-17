@@ -13,6 +13,7 @@ import '../controllers/navigation_controller.dart';
 import 'diktat.dart' show VrstaPolja;
 import 'diktat_u_polje.dart';
 import 'glasovne_komande.dart';
+import 'govor.dart';
 
 // Glasovne komande: ⌘⇧Space ili klik na zeca -> slušaj -> otvori ekran ili
 // diktiraj u polje.
@@ -48,7 +49,8 @@ const List<String> _zeljeniJezici = [
 ];
 
 class GlasovniController extends GetxController {
-  final SpeechToText _govor = SpeechToText();
+  // Sistemsko prepoznavanje (macOS) ili lokalni Whisper (Windows).
+  late final Govor _govor = Govor.zaPlatformu(uvod: _uvodZaWhisper());
   bool _inicijalizovano = false;
   String? _jezik;
 
@@ -119,8 +121,7 @@ class GlasovniController extends GetxController {
       onError: _naGresku,
     );
     if (_inicijalizovano) {
-      final jezici = await _govor.locales();
-      final ids = jezici.map((l) => l.localeId).toSet();
+      final ids = (await _govor.jezici()).toSet();
       _jezik = _zeljeniJezici.firstWhereOrNull(ids.contains);
       debugPrint('[glas] izabran jezik: $_jezik (od ${ids.length} jezika)');
     } else {
@@ -146,7 +147,8 @@ class GlasovniController extends GetxController {
     }
     if (!await _pripremi()) {
       kaze(
-        'Ne čujem te — mikrofon ili prepoznavanje govora nije dozvoljeno.',
+        _govor.razlogNedostupnosti ??
+            'Ne čujem te — mikrofon ili prepoznavanje govora nije dozvoljeno.',
         ZecRaspolozenje.greska,
       );
       return;
@@ -174,6 +176,7 @@ class GlasovniController extends GetxController {
     _izvrseno = false;
     _ponovljeno = false;
     _imaKonacan = false;
+    _obradaBezTeksta = false;
     _odgoda?.cancel();
     await _slusaj();
   }
@@ -228,7 +231,12 @@ class GlasovniController extends GetxController {
   // "kalkulacija…" ne otvori nabavne cijene prije nego se kaže "…koštanja".
   Timer? _odgoda;
 
+  // Whisper je dobio snimak, a tekst još nije stigao (ako ne stigne, zec
+  // ne smije ostati na "Samo sekund…").
+  bool _obradaBezTeksta = false;
+
   void _naRezultat(SpeechRecognitionResult r) {
+    _obradaBezTeksta = false;
     tekst.value = ispraviPrikaz(r.recognizedWords);
     if (_diktat != null) {
       _naDiktat(r);
@@ -376,6 +384,13 @@ class GlasovniController extends GetxController {
   }
 
   void _naStatus(String status) {
+    // Whisper: snimanje je gotovo, tekst stiže za sekund-dva.
+    if (status == Govor.obradaStatus) {
+      nivo.value = 0;
+      _obradaBezTeksta = true;
+      kaze('Samo sekund…', ZecRaspolozenje.racuna);
+      return;
+    }
     if (status == SpeechToText.doneStatus ||
         status == SpeechToText.notListeningStatus) {
       slusa.value = false;
@@ -386,7 +401,8 @@ class GlasovniController extends GetxController {
         if (slusa.value) return;
         if (_diktat != null) {
           _diktatLanac.then((_) => _zavrsiDiktat());
-        } else if (zec.value == ZecRaspolozenje.slusa) {
+        } else if (zec.value == ZecRaspolozenje.slusa || _obradaBezTeksta) {
+          _obradaBezTeksta = false;
           _nijeRazumio(tekst.value);
         }
       });
@@ -403,6 +419,7 @@ class GlasovniController extends GetxController {
   }
 
   void _naGresku(SpeechRecognitionError e) {
+    _obradaBezTeksta = false;
     debugPrint('[glas] greška: ${e.errorMsg} (trajna: ${e.permanent})');
     if (_izvrseno || _imaKonacan || e.errorMsg == 'error_request_cancelled') {
       slusa.value = false;
@@ -444,8 +461,14 @@ class GlasovniController extends GetxController {
       case 'error_permission':
         return 'Nema dozvole za prepoznavanje govora. Dozvoli je u System '
             'Settings → Privacy & Security → Speech Recognition.';
+      case 'error_whisper':
+        return 'Whisper nije uspio pretvoriti govor u tekst. Probaj ponovo.';
       case 'error_listen_failed':
       case 'error_audio':
+        if (!kIsWeb && Platform.isWindows) {
+          return 'Ne mogu pokrenuti mikrofon. Provjeri da je priključen i '
+              'dozvoljen u Settings → Privacy & security → Microphone.';
+        }
         return 'Ne mogu pokrenuti mikrofon. Provjeri dozvolu za mikrofon u '
             'System Settings → Privacy & Security → Microphone.';
       case 'error_assets_not_installed':
@@ -471,6 +494,13 @@ class GlasovniController extends GetxController {
     _govor.cancel();
     super.onClose();
   }
+}
+
+// Nazivi ekrana kao uvodni tekst za Whisper: tako ih lakše prepozna.
+String _uvodZaWhisper() {
+  final nazivi = glasovneKomande.map((k) => k.naziv).toSet().join(', ');
+  final uvod = 'Otvori $nazivi. Izvezi u Excel.';
+  return uvod.length > 600 ? uvod.substring(0, 600) : uvod;
 }
 
 // Jedan kontroler za zeca i prečicu ⌘⇧Space (pravi ga ZecSloj pri

@@ -93,6 +93,15 @@ install(DIRECTORY "${NATIVE_ASSETS_DIR}"
    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
    COMPONENT Runtime)
 
+# Whisper za glasovne komande (whisper-cli.exe, .dll i model), ako je
+# preuzet sa tool/preuzmi_whisper.ps1.
+set(WHISPER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/whisper")
+if(EXISTS "${WHISPER_DIR}/whisper-cli.exe")
+  install(DIRECTORY "${WHISPER_DIR}/"
+    DESTINATION "${CMAKE_INSTALL_PREFIX}/whisper"
+    COMPONENT Runtime)
+endif()
+
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")

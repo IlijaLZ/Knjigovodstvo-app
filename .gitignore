@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Whisper za glasovne komande na Windowsu (preuzima tool/preuzmi_whisper.ps1)
+/windows/whisper/
