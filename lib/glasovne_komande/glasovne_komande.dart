@@ -339,6 +339,19 @@ final List<GlasovnaKomanda> glasovneKomande = [
     (c) => c.openTrebovanje(),
     rezerva: _rezervaTrebovanje,
   ),
+  GlasovnaKomanda(
+    'Nova narudžba dobavljaču',
+    [
+      _dodavanje,
+      ['narudzb', 'narucivanj'],
+    ],
+    (c) => c.openNarudzbe(),
+    ruta: AppRoutes.novaNarudzba,
+    sacuvano: 'Narudžba je poslana dobavljaču.',
+  ),
+  GlasovnaKomanda('Narudžba dobavljaču', [
+    ['narudzb', 'narucivanj', 'naruci'],
+  ], (c) => c.openNarudzbe()),
   GlasovnaKomanda('Otpremnica', [
     ['otpremnic'],
   ], (c) => c.openOtpremnica()),

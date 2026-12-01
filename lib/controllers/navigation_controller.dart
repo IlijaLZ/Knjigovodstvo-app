@@ -95,4 +95,8 @@ class NavigationController extends GetxController {
   void openPoslovneGodine() {
     selectedIndex.value = 22;
   }
+
+  void openNarudzbe() {
+    selectedIndex.value = 23;
+  }
 }

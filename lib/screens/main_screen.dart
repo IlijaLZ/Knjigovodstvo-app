@@ -23,6 +23,7 @@ import 'dokumenta/radni_nalog/radni_nalog_screen.dart';
 import 'dokumenta/trebovanje_screen.dart';
 import 'dokumenta/kalkulacija_cijene_kostanja_screen.dart';
 import 'dokumenta/otpremnica_screen.dart';
+import 'dokumenta/narudzbe/narudzbe_screen.dart';
 
 import 'knjizenje_naloga/knjizenje_naloga_screen.dart';
 import 'glavna_knjiga/glavna_knjiga_screen.dart';
@@ -85,6 +86,8 @@ class MainScreen extends StatelessWidget {
     ),
 
     const PoslovneGodineScreen(),
+
+    const NarudzbeScreen(),
   ];
 
   // Ključ za otvaranje bočnog menija iz headera (uzak ekran).

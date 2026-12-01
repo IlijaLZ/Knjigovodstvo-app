@@ -250,6 +250,12 @@ final List<_Sekcija> _sekcije = [
   ]),
   _Sekcija('Dokumenta', Icons.description_rounded, [
     _Stavka(
+      'Narudžba dobavljaču',
+      Icons.shopping_cart_checkout_rounded,
+      index: 23,
+      otvori: (c) => c.openNarudzbe(),
+    ),
+    _Stavka(
       'Kalkulacija nabavnih cijena',
       Icons.calculate_rounded,
       index: 4,
