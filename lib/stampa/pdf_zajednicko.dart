@@ -3,6 +3,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/company.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 // Zajednički dijelovi PDF dokumenata za štampu: boje, formati brojeva,
 // fontovi, zaglavlje firme, blok podataka, tabela, rekapitulacija i potpisi.
@@ -17,7 +18,7 @@ const pdfPriguseno = PdfColor.fromInt(0xFF64748B);
 const pdfTekst = PdfColor.fromInt(0xFF0F172A);
 
 String pdfIznos(double v) {
-  final dijelovi = v.abs().toStringAsFixed(2).split('.');
+  final dijelovi = tacanBroj(v.abs()).split('.');
   final cijeli = dijelovi[0];
   final b = StringBuffer();
   for (var i = 0; i < cijeli.length; i++) {

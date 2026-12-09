@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 
 import '../models/auth_models.dart';
+import 'firma_controller.dart';
 import '../routes/app_routes.dart';
 import '../services/auth_service.dart';
 
@@ -49,7 +50,12 @@ class AuthController extends GetxController {
       );
       user.value = loggedUser;
       tokens.value = newTokens;
-      Get.offAllNamed(AppRoutes.main);
+      // Firme prethodnog korisnika (kontroler je permanent) se odbacuju.
+      // Briše se ovdje, a ne pri odjavi, jer tada ekrani modula još žive.
+      if (Get.isRegistered<FirmaController>()) {
+        Get.delete<FirmaController>(force: true);
+      }
+      Get.offAllNamed(AppRoutes.izborFirme);
     } on ApiException catch (e) {
       errorMessage.value = e.message;
       passwordError.value = e.fieldError('password');

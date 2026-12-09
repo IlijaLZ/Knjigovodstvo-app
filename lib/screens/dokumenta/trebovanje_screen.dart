@@ -15,9 +15,10 @@ import 'package:knjigovodstvo_app/stampa/trebovanje_pdf.dart';
 import 'package:knjigovodstvo_app/widgets/logo.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
 import 'package:knjigovodstvo_app/widgets/paginacija_widget.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 String _format(double value) {
-  return value.toStringAsFixed(2).replaceAll('.', ',');
+  return tacanBroj(value).replaceAll('.', ',');
 }
 
 // Količine normativa znaju biti male (0,007 kg) pa prikazujemo do 4 decimale.

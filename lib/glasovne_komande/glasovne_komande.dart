@@ -317,15 +317,12 @@ final List<GlasovnaKomanda> glasovneKomande = [
     sacuvano: 'Kalkulacija je sačuvana.',
     bez: ['kostanj'],
   ),
-  GlasovnaKomanda('Kalk. cijene koštanja', [
-    ['kostanj'],
-  ], (c) => c.openKalkulacijaCijeneKostanja()),
+  GlasovnaKomanda('Predajnica', [
+    ['predajnic'],
+  ], (c) => c.openPredajnice()),
   GlasovnaKomanda('Kalkulacija nabavnih cijena', [
     ['kalkulacij', 'nabavn'],
   ], (c) => c.openKalkulacijaNabavnihCijena()),
-  GlasovnaKomanda('Knjiženje naloga', [
-    ['knjizenj', 'knjizi'],
-  ], (c) => c.openKnjizenjeNaloga()),
   // Apple "radni nalozi" zna čuti kao "radni nalazi".
   GlasovnaKomanda('Radni nalog', [
     ['radn'],
@@ -364,19 +361,6 @@ final List<GlasovnaKomanda> glasovneKomande = [
     (c) => c.openStanjeMagacina(),
     akcija: otvoriAnalitickuKarticu,
   ),
-  GlasovnaKomanda(
-    'Kartica glavne knjige',
-    [
-      ['kartic'],
-    ],
-    (c) => c.openKarticaGlavneKnjige(),
-    bez: ['analitick', 'analiticn'],
-  ),
-  // Isto kao stavka "Glavna knjiga" u meniju.
-  GlasovnaKomanda('Glavna knjiga', [
-    ['glavn'],
-    ['knjig'],
-  ], (c) => c.openOFirmi()),
   GlasovnaKomanda('Artikli gotovih proizvoda', [
     ['artikl', 'artikal'],
     ['gotov'],

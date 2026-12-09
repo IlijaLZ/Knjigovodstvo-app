@@ -12,10 +12,12 @@ import 'package:knjigovodstvo_app/screens/osnovni_podaci/poslovne_godine_screen.
 import 'package:knjigovodstvo_app/services/articles_service.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
 import 'package:knjigovodstvo_app/widgets/paginacija_widget.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
-String _format(double value) => value.toStringAsFixed(2).replaceAll('.', ',');
+// Iznosi i cijene: server ih šalje sa 3 decimale (138,537 €, 27,707 €).
+String _format(double value) => tacanBroj(value).replaceAll('.', ',');
 
-// Količine i jedinične cijene API vraća sa 4 decimale.
+// Količine API vraća sa 4 decimale.
 String _format4(double value) {
   var text = value.toStringAsFixed(4);
   text = text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');

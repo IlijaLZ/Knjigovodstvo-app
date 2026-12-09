@@ -14,7 +14,7 @@ class SkladisteNaPocetnoj {
   // Broj artikala sa količinom većom od 0.
   final int brojArtikala;
 
-  // Ukupna vrijednost stanja (server šalje string sa 2 decimale).
+  // Ukupna vrijednost stanja (server šalje string sa 3 decimale).
   final double vrijednost;
 
   const SkladisteNaPocetnoj({
@@ -63,6 +63,37 @@ class SazetakDokumenata<T> {
   }
 }
 
+// Prihod, rashod i poslovni rezultat za period (tekuća poslovna godina).
+// Prihod: prodajna vrijednost izdatih otpremnica. Rashod: nabavna vrijednost
+// (po prosječnoj cijeni) proizvoda otpremljenih tim otpremnicama.
+class FinansijePocetne {
+  final double prihod;
+  final double rashod;
+  final double rezultat;
+  final DateTime? od;
+  final DateTime? doDatuma;
+
+  const FinansijePocetne({
+    required this.prihod,
+    required this.rashod,
+    required this.rezultat,
+    this.od,
+    this.doDatuma,
+  });
+
+  factory FinansijePocetne.fromJson(Map<String, dynamic> json) {
+    final prihod = double.tryParse('${json['revenue']}') ?? 0;
+    final rashod = double.tryParse('${json['expenses']}') ?? 0;
+    return FinansijePocetne(
+      prihod: prihod,
+      rashod: rashod,
+      rezultat: double.tryParse('${json['result']}') ?? prihod - rashod,
+      od: DateTime.tryParse('${json['date_from']}'),
+      doDatuma: DateTime.tryParse('${json['date_to']}'),
+    );
+  }
+}
+
 class PregledPocetne {
   // Sva skladišta firme, po `warehouse_id`.
   final List<SkladisteNaPocetnoj> skladista;
@@ -74,6 +105,9 @@ class PregledPocetne {
   // Isti broj kao `meta.total` na /articles/low-stock.
   final int niskeZalihe;
 
+  // Null dok server ne vrati `finances`.
+  final FinansijePocetne? finansije;
+
   const PregledPocetne({
     required this.skladista,
     required this.radniNalozi,
@@ -81,6 +115,7 @@ class PregledPocetne {
     required this.dobavljaci,
     required this.kupci,
     required this.niskeZalihe,
+    this.finansije,
   });
 
   factory PregledPocetne.fromJson(Map<String, dynamic> json) {
@@ -99,6 +134,9 @@ class PregledPocetne {
       dobavljaci: _cijeli(json['suppliers_count']),
       kupci: _cijeli(json['customers_count']),
       niskeZalihe: _cijeli(json['low_stock_count']),
+      finansije: json['finances'] is Map<String, dynamic>
+          ? FinansijePocetne.fromJson(json['finances'] as Map<String, dynamic>)
+          : null,
     );
   }
 }

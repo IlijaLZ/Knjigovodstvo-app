@@ -13,6 +13,7 @@ import 'package:knjigovodstvo_app/services/purchase_calculations_service.dart';
 import 'package:knjigovodstvo_app/widgets/logo.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
 import 'package:knjigovodstvo_app/widgets/paginacija_widget.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 String _formatDatum(DateTime? datum) {
   if (datum == null) return '';
@@ -22,7 +23,7 @@ String _formatDatum(DateTime? datum) {
 }
 
 String _format(double value) {
-  return value.toStringAsFixed(2).replaceAll('.', ',');
+  return tacanBroj(value).replaceAll('.', ',');
 }
 
 void _poruka(BuildContext context, String tekst, {SnackBarAction? action}) {

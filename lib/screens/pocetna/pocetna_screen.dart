@@ -15,6 +15,7 @@ import '../../models/work_order.dart';
 import '../../services/dashboard_service.dart';
 import '../../widgets/logo.dart';
 import '../../widgets/magacin_ui.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 // Početna stranica: pozdrav, pregled izabrane firme, stanje tri magacina,
 // dokumenti koji čekaju i zadnji dokumenti, te brze akcije.
@@ -34,7 +35,7 @@ String _kolicina(double v) {
 // Iznos u eurima sa razdvajanjem hiljada: 12.345,67 €
 String _iznos(double v) {
   final negativan = v < 0;
-  final dijelovi = v.abs().toStringAsFixed(2).split('.');
+  final dijelovi = tacanBroj(v.abs()).split('.');
   final cijeli = dijelovi[0].replaceAllMapped(
     RegExp(r'\B(?=(\d{3})+(?!\d))'),
     (_) => '.',
@@ -120,6 +121,7 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
   int _kalkulacijeUkupno = 0;
   int _dobavljaci = 0;
   int _kupci = 0;
+  FinansijePocetne? _poslovanje;
 
   // Broj zadnjeg zahtjeva; stariji odgovori se ignorišu.
   int _zahtjev = 0;
@@ -158,6 +160,7 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
         _kalkulacijeUkupno = 0;
         _dobavljaci = 0;
         _kupci = 0;
+        _poslovanje = null;
         _greska = null;
       });
       return;
@@ -183,6 +186,7 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
         _kalkulacijeNacrt = pregled.kalkulacije.nacrti;
         _dobavljaci = pregled.dobavljaci;
         _kupci = pregled.kupci;
+        _poslovanje = pregled.finansije;
       });
     } on ApiException catch (e) {
       if (!mounted || zahtjev != _zahtjev) return;
@@ -203,7 +207,8 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
       final skladiste = skladista.where((s) => s.tip == tip).firstOrNull;
       return _Magacin(
         tip: tip,
-        naziv: skladiste?.naziv ?? nazivSkladista(tip, ''),
+        // Server šalje engleski naziv; prikazuje se srpski po tipu.
+        naziv: nazivSkladista(tip, skladiste?.naziv ?? ''),
         vrijednost: skladiste?.vrijednost ?? 0,
       );
     }).toList();
@@ -268,7 +273,10 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
                           const SizedBox(height: 28),
                           _naslovSekcije(
                             'Poslovanje',
-                            'Prihod, rashod i dobit firme',
+                            _poslovanje?.od == null
+                                ? 'Prihod, rashod i poslovni rezultat'
+                                : 'Prihod, rashod i poslovni rezultat za '
+                                      '${_poslovanje!.od!.year}. godinu',
                           ),
                           const SizedBox(height: 14),
                           _finansije(sirina),
@@ -589,13 +597,11 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
   // Poslovanje: prihod, rashod, dobit
   // -------------------------------------------------------------------------
 
-  // Server još nema podatke o prodaji (fakture, izlazni računi), pa se
-  // prihod, rashod i dobit ne mogu izračunati. Kad API to podrži, ovdje se
-  // postave iznosi i kartice ih same prikažu.
-  double? get _prihod => null;
-  double? get _rashod => null;
-  double? get _dobit =>
-      _prihod == null || _rashod == null ? null : _prihod! - _rashod!;
+  // Iz izdatih otpremnica (dashboard `finances`). Dok server ne vrati
+  // podatke, kartice prikazuju "Nema podataka o prodaji".
+  double? get _prihod => _poslovanje?.prihod;
+  double? get _rashod => _poslovanje?.rashod;
+  double? get _dobit => _poslovanje?.rezultat;
 
   Widget _finansije(double sirina) {
     const bezPodataka = 'Nema podataka o prodaji';
@@ -612,7 +618,7 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
           ikona: Icons.trending_up_rounded,
           boja: MagacinBoje.zelena,
           vrijednost: _prihod,
-          napomena: _prihod == null ? bezPodataka : 'Ukupni prihodi',
+          napomena: _prihod == null ? bezPodataka : 'Prodaja po otpremnicama',
           ucitavanje: _ucitavanje && _magacini.isEmpty,
         ),
         _KarticaFinansija(
@@ -620,11 +626,13 @@ class _PocetnaScreenState extends State<PocetnaScreen> {
           ikona: Icons.trending_down_rounded,
           boja: MagacinBoje.crvena,
           vrijednost: _rashod,
-          napomena: _rashod == null ? bezPodataka : 'Ukupni rashodi',
+          napomena: _rashod == null
+              ? bezPodataka
+              : 'Nabavna vrijednost prodate robe',
           ucitavanje: _ucitavanje && _magacini.isEmpty,
         ),
         _KarticaFinansija(
-          naslov: gubitak ? 'Gubitak' : 'Dobit',
+          naslov: 'Poslovni rezultat',
           ikona: gubitak
               ? Icons.money_off_rounded
               : Icons.account_balance_wallet_rounded,

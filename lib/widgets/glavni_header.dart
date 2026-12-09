@@ -6,6 +6,7 @@ import '../controllers/firma_controller.dart';
 import '../controllers/navigation_controller.dart';
 import '../controllers/niske_zalihe_controller.dart';
 import '../models/company.dart';
+import '../routes/app_routes.dart';
 import 'logo.dart';
 import 'magacin_ui.dart';
 
@@ -79,7 +80,8 @@ class _Raspored {
                 ),
               )
         : 0.0;
-    final lijevo = rub + 40 + naziv + 1 + 2 * razmakLinije;
+    // + dugme "Svi moduli" (40) iza loga.
+    final lijevo = rub + 40 + naziv + 6 + 40 + 1 + 2 * razmakLinije;
     final odjava = sirokoDesno
         ? 2 * 14 + 18 + 8 + _sirinaTeksta(context, 'Odjava', _stilNavTeksta) + 2
         : 2 * 11 + 18 + 2;
@@ -230,12 +232,6 @@ final List<_Sekcija> _sekcije = [
       otvori: (c) => c.openArtikliGotovihProizvoda(),
     ),
     _Stavka(
-      'Glavna knjiga',
-      Icons.menu_book_rounded,
-      index: 1,
-      otvori: (c) => c.openOFirmi(),
-    ),
-    _Stavka(
       'Dobavljači',
       Icons.storefront_rounded,
       index: 17,
@@ -274,10 +270,10 @@ final List<_Sekcija> _sekcije = [
       otvori: (c) => c.openTrebovanje(),
     ),
     _Stavka(
-      'Kalk. cijene koštanja',
+      'Predajnica',
       Icons.price_change_rounded,
       index: 7,
-      otvori: (c) => c.openKalkulacijaCijeneKostanja(),
+      otvori: (c) => c.openPredajnice(),
     ),
     _Stavka(
       'Otpremnica',
@@ -286,17 +282,6 @@ final List<_Sekcija> _sekcije = [
       otvori: (c) => c.openOtpremnica(),
     ),
   ]),
-  _Sekcija(
-    'Knjiženje naloga',
-    Icons.edit_note_rounded,
-    const [],
-    direktno: _Stavka(
-      'Knjiženje naloga',
-      Icons.edit_note_rounded,
-      index: 9,
-      otvori: (c) => c.openKnjizenjeNaloga(),
-    ),
-  ),
   _Sekcija('Stanja', Icons.inventory_rounded, [
     _Stavka(
       'Magacin repromaterijala',
@@ -447,7 +432,13 @@ class GlavniHeader extends StatelessWidget {
                       ),
                       const SizedBox(width: 4),
                       _LogoDugme(onTap: nav.openPocetna, velicina: 34),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 2),
+                      _IkonaDugme(
+                        ikona: Icons.apps_rounded,
+                        poruka: 'Svi moduli',
+                        onTap: () => Get.offAllNamed(AppRoutes.moduli),
+                      ),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           _nazivStranice(index),
@@ -462,7 +453,7 @@ class GlavniHeader extends StatelessWidget {
                       ),
                       const _FirmaIzbor(kompaktno: true),
                       const SizedBox(width: 4),
-                      const _OdjavaDugme(kompaktno: true),
+                      const OdjavaDugme(kompaktno: true),
                       const SizedBox(width: 8),
                     ],
                   );
@@ -476,6 +467,12 @@ class GlavniHeader extends StatelessWidget {
                       velicina: 40,
                       // Naziv samo kad ima mjesta pored punog menija.
                       saNazivom: raspored.saNazivom,
+                    ),
+                    const SizedBox(width: 6),
+                    _IkonaDugme(
+                      ikona: Icons.apps_rounded,
+                      poruka: 'Svi moduli',
+                      onTap: () => Get.offAllNamed(AppRoutes.moduli),
                     ),
                     Container(
                       width: 1,
@@ -527,7 +524,7 @@ class GlavniHeader extends StatelessWidget {
                       child: const _FirmaIzbor(kompaktno: false),
                     ),
                     const SizedBox(width: 8),
-                    _OdjavaDugme(kompaktno: !raspored.sirokoDesno),
+                    OdjavaDugme(kompaktno: !raspored.sirokoDesno),
                     SizedBox(width: raspored.rub),
                   ],
                 );
@@ -840,7 +837,7 @@ List<PopupMenuEntry<Company>> _stavkeFirme(
         value: firma,
         child: Row(
           children: [
-            _FirmaZnak(naziv: firma.name, velicina: 28),
+            FirmaZnak(naziv: firma.name, velicina: 28),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -866,11 +863,11 @@ List<PopupMenuEntry<Company>> _stavkeFirme(
   ];
 }
 
-class _FirmaZnak extends StatelessWidget {
+class FirmaZnak extends StatelessWidget {
   final String naziv;
   final double velicina;
 
-  const _FirmaZnak({required this.naziv, this.velicina = 30});
+  const FirmaZnak({super.key, required this.naziv, this.velicina = 30});
 
   @override
   Widget build(BuildContext context) {
@@ -951,7 +948,7 @@ class _FirmaIzborState extends State<_FirmaIzbor> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _FirmaZnak(naziv: izabrana?.name ?? '?'),
+                FirmaZnak(naziv: izabrana?.name ?? '?'),
                 if (!widget.kompaktno) ...[
                   const SizedBox(width: 9),
                   Flexible(
@@ -1000,16 +997,16 @@ class _FirmaIzborState extends State<_FirmaIzbor> {
 }
 
 // Dugme za odjavu; kompaktno je samo ikona.
-class _OdjavaDugme extends StatefulWidget {
+class OdjavaDugme extends StatefulWidget {
   final bool kompaktno;
 
-  const _OdjavaDugme({required this.kompaktno});
+  const OdjavaDugme({super.key, required this.kompaktno});
 
   @override
-  State<_OdjavaDugme> createState() => _OdjavaDugmeState();
+  State<OdjavaDugme> createState() => _OdjavaDugmeState();
 }
 
-class _OdjavaDugmeState extends State<_OdjavaDugme> {
+class _OdjavaDugmeState extends State<OdjavaDugme> {
   bool _hover = false;
 
   @override
@@ -1201,7 +1198,7 @@ class GlavniMeniDrawer extends StatelessWidget {
               const Padding(
                 padding: EdgeInsets.all(16),
                 child: Row(
-                  children: [Expanded(child: _OdjavaDugme(kompaktno: false))],
+                  children: [Expanded(child: OdjavaDugme(kompaktno: false))],
                 ),
               ),
             ],

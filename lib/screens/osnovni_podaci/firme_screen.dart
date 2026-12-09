@@ -169,16 +169,8 @@ class _FirmeScreenState extends State<FirmeScreen> {
     _ucitaj(stranica);
   }
 
-  Future<Company?> _otvoriFormu([Company? firma]) {
-    // Na uskom ekranu forma je preko cijelog ekrana.
-    final usko = MediaQuery.sizeOf(context).width < 600;
-    return showDialog<Company>(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: const Color(0x800F172A),
-      builder: (context) => _FirmaDialog(firma: firma, cijeliEkran: usko),
-    );
-  }
+  Future<Company?> _otvoriFormu([Company? firma]) =>
+      otvoriFormuFirme(context, firma);
 
   Future<void> _dodaj() async {
     final nova = await _otvoriFormu();
@@ -1560,22 +1552,34 @@ class _PotvrdaBrisanja extends StatelessWidget {
   }
 }
 
+// Otvara formu za novu firmu (ili izmjenu postojeće); vraća sačuvanu firmu.
+Future<Company?> otvoriFormuFirme(BuildContext context, [Company? firma]) {
+  // Na uskom ekranu forma je preko cijelog ekrana.
+  final usko = MediaQuery.sizeOf(context).width < 600;
+  return showDialog<Company>(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: const Color(0x800F172A),
+    builder: (context) => FirmaDialog(firma: firma, cijeliEkran: usko),
+  );
+}
+
 // ======================================================================
 // DIJALOG ZA DODAVANJE / IZMJENU FIRME
 // ======================================================================
-class _FirmaDialog extends StatefulWidget {
+class FirmaDialog extends StatefulWidget {
   final Company? firma;
 
   // Na uskom ekranu forma zauzima cijeli ekran.
   final bool cijeliEkran;
 
-  const _FirmaDialog({this.firma, this.cijeliEkran = false});
+  const FirmaDialog({super.key, this.firma, this.cijeliEkran = false});
 
   @override
-  State<_FirmaDialog> createState() => _FirmaDialogState();
+  State<FirmaDialog> createState() => _FirmaDialogState();
 }
 
-class _FirmaDialogState extends State<_FirmaDialog> {
+class _FirmaDialogState extends State<FirmaDialog> {
   final _formKey = GlobalKey<FormState>();
   final CompaniesService _service = CompaniesService();
 

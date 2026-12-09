@@ -1,5 +1,6 @@
 import 'article.dart';
 import 'work_order.dart';
+import '../utils/zaokruzivanje.dart';
 
 // Stanje zaliha: GET /companies/{company}/stocks.
 // Jedan red je jedan artikal na jednom skladištu (trenutna količina,
@@ -32,14 +33,21 @@ class StanjeArtikla {
 
   factory StanjeArtikla.fromJson(Map<String, dynamic> json) {
     final skladiste = json['warehouse'] as Map<String, dynamic>?;
+    final kolicina = _broj(json['quantity']);
+    final vrijednost = _broj(json['value']);
 
     return StanjeArtikla(
       id: json['id'] as int,
       skladiste: skladiste == null ? null : Skladiste.fromJson(skladiste),
       artikal: Artikal.fromJson(json['article'] as Map<String, dynamic>),
-      kolicina: _broj(json['quantity']),
-      prosjecnaCijena: _broj(json['average_price']),
-      vrijednost: _broj(json['value']),
+      kolicina: kolicina,
+      // Prosjek = vrijednost / količina, odsječeno na 3 decimale (bez
+      // zaokruživanja: 277,075 / 10 = 27,707). `average_price` sa servera je
+      // zaokružen (27,708), pa se koristi samo kad nema količine.
+      prosjecnaCijena: kolicina == 0
+          ? _broj(json['average_price'])
+          : odsijeci3(vrijednost / kolicina),
+      vrijednost: vrijednost,
       sume: json.containsKey('in_quantity')
           ? SumeKartice(
               zadnjiDatum: DateTime.tryParse(

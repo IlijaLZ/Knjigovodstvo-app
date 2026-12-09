@@ -6,6 +6,7 @@ import 'package:knjigovodstvo_app/models/auth_models.dart';
 import 'package:knjigovodstvo_app/models/purchase_calculation.dart';
 import 'package:knjigovodstvo_app/services/purchase_calculations_service.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 // Kopiranje stavki iz ranije kalkulacije: korak 1 bira kalkulaciju (po
 // defaultu one od istog dobavljača, najnovija prva), korak 2 bira stavke i
@@ -45,7 +46,7 @@ double _parse(String text) =>
     double.tryParse(text.trim().replaceAll(',', '.')) ?? 0;
 
 String _format(double value) {
-  final dijelovi = value.toStringAsFixed(2).split('.');
+  final dijelovi = tacanBroj(value).split('.');
   final cijeli = dijelovi[0].replaceAllMapped(
     RegExp(r'\B(?=(\d{3})+(?!\d))'),
     (_) => '.',
@@ -115,7 +116,7 @@ class _RedStavke {
 
   _RedStavke(this.stavka, {required this.vecDodan})
     : kolicina = TextEditingController(text: _format4(stavka.kolicina)),
-      cijena = TextEditingController(text: _format4(stavka.fakturnaCijena)),
+      cijena = TextEditingController(text: _format(stavka.fakturnaCijena)),
       izabran = !vecDodan;
 
   double get kolicinaBroj => _parse(kolicina.text);

@@ -6,6 +6,7 @@ import '../../../models/partner.dart';
 import '../../../models/procitana_faktura.dart';
 import '../../../services/articles_service.dart';
 import '../../../widgets/magacin_ui.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 // Pregled fakture pročitane iz PDF-a/fotografije prije preuzimanja u
 // kalkulaciju: podaci zaglavlja, upozorenja servera, napomene AI-ja i
@@ -44,7 +45,7 @@ String nazivPolja(String polje) =>
 
 String _iznos(double? v) {
   if (v == null) return '—';
-  final dijelovi = v.abs().toStringAsFixed(2).split('.');
+  final dijelovi = tacanBroj(v.abs()).split('.');
   final cijeli = dijelovi[0].replaceAllMapped(
     RegExp(r'\B(?=(\d{3})+(?!\d))'),
     (_) => '.',

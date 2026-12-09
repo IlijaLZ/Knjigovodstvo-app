@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 // Izvoz tabela u Excel (.xlsx).
 //
@@ -215,7 +216,9 @@ List<String> _celije(
         (_, true) => _sUkupnoBroj,
         _ => 0,
       };
-      celije.add(_broj(ref, v, stil));
+      // Iznosi se upisuju odsječeni na 3 decimale (bez zaokruživanja).
+      final broj = vrsta == VrstaKolone.iznos ? odsijeci3(v.toDouble()) : v;
+      celije.add(_broj(ref, broj, stil));
     } else if (v is DateTime) {
       celije.add(_broj(ref, _excelDatum(v), _sDatum));
     } else {
@@ -367,7 +370,7 @@ String _workbookRels(int brojListova) {
 const _stilovi =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-    '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd.mm.yyyy"/></numFmts>'
+    '<numFmts count="2"><numFmt numFmtId="164" formatCode="dd.mm.yyyy"/><numFmt numFmtId="165" formatCode="#,##0.000"/></numFmts>'
     '<fonts count="4">'
     '<font><sz val="11"/><name val="Calibri"/><family val="2"/></font>'
     '<font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font>'
@@ -391,7 +394,7 @@ const _stilovi =
     // 1 zaglavlje tabele
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
     // 2 iznos
-    '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
     // 3 datum
     '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
     // 4 naslov
@@ -399,7 +402,7 @@ const _stilovi =
     // 5 ukupno tekst
     '<xf numFmtId="0" fontId="1" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1"/>'
     // 6 ukupno iznos
-    '<xf numFmtId="4" fontId="1" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>'
+    '<xf numFmtId="165" fontId="1" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>'
     // 7 ukupno broj
     '<xf numFmtId="0" fontId="1" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1"/>'
     // 8 podnaslov

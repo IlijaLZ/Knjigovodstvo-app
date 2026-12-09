@@ -21,8 +21,8 @@ import 'osnovni_podaci/artikli_screen.dart';
 import 'dokumenta/kalkulacija_nabavnih_cijena/kalkulacija_nabavnih_cijena_screen.dart';
 import 'dokumenta/radni_nalog/radni_nalog_screen.dart';
 import 'dokumenta/trebovanje_screen.dart';
-import 'dokumenta/kalkulacija_cijene_kostanja_screen.dart';
-import 'dokumenta/otpremnica_screen.dart';
+import 'dokumenta/otpremnica/otpremnice_screen.dart';
+import 'dokumenta/predajnica/predajnice_screen.dart';
 import 'dokumenta/narudzbe/narudzbe_screen.dart';
 
 import 'knjizenje_naloga/knjizenje_naloga_screen.dart';
@@ -48,8 +48,8 @@ class MainScreen extends StatelessWidget {
     const KalkulacijaNabavnihCijenaScreen(),
     const RadniNalogScreen(),
     TrebovanjeScreen(),
-    const KalkulacijaCijeneKostanjaScreen(),
-    const OtpremnicaScreen(),
+    const PredajniceScreen(),
+    const OtpremniceScreen(),
 
     const KnjizenjeNalogaScreen(),
     const GlavnaKnjigaScreen(),
@@ -96,7 +96,7 @@ class MainScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final NavigationController controller = Get.put(NavigationController());
-    Get.put(FirmaController());
+    FirmaController.osiguraj();
     Get.put(NiskeZaliheController());
     Get.put(PoslovneGodineController());
     final usko = MediaQuery.sizeOf(context).width < sirinaUskogHeadera;

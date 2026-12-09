@@ -31,7 +31,7 @@ class NavigationController extends GetxController {
     selectedIndex.value = 6;
   }
 
-  void openKalkulacijaCijeneKostanja() {
+  void openPredajnice() {
     selectedIndex.value = 7;
   }
 

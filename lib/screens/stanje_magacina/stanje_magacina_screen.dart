@@ -17,8 +17,9 @@ import '../../widgets/paginacija_widget.dart';
 import '../../izvoz/dugme_izvoza.dart';
 import '../../izvoz/excel_izvoz.dart';
 import '../analiticka_kartica.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
-String _format(double value) => value.toStringAsFixed(2).replaceAll('.', ',');
+String _format(double value) => tacanBroj(value).replaceAll('.', ',');
 
 // Količine API vraća sa 4 decimale; nule na kraju se ne prikazuju.
 String _format4(double value) {

@@ -76,6 +76,12 @@ class MaterijalTrebovanja {
   // Vrijednost po prosječnoj cijeni; postavlja se tek izdavanjem.
   final double? vrijednost;
 
+  // Predajnica: prosječna cijena materijala u Proizvodnji u toku
+  // (`average_price`; u izradi trenutni prosjek, kad je izdata cijena po
+  // kojoj je utrošen) i vrijednost utroška (`value` = količina × prosjek).
+  final double? prosjecnaCijena;
+  final double? vrijednostUtroska;
+
   const MaterijalTrebovanja({
     required this.id,
     required this.bomItemId,
@@ -86,6 +92,8 @@ class MaterijalTrebovanja {
     required this.trazeno,
     this.izdato,
     this.vrijednost,
+    this.prosjecnaCijena,
+    this.vrijednostUtroska,
   });
 
   factory MaterijalTrebovanja.fromJson(Map<String, dynamic> json) {
@@ -99,6 +107,8 @@ class MaterijalTrebovanja {
       trazeno: _broj(json['requested_quantity']) ?? 0,
       izdato: _broj(json['issued_quantity']),
       vrijednost: _broj(json['issued_value']),
+      prosjecnaCijena: _broj(json['average_price']),
+      vrijednostUtroska: _broj(json['value']),
     );
   }
 }

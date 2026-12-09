@@ -43,7 +43,7 @@ class KnjigovodstvoApp extends StatelessWidget {
       ),
 
       initialRoute: Get.find<AuthController>().isLoggedIn
-          ? AppRoutes.main
+          ? AppRoutes.izborFirme
           : AppRoutes.login,
 
       getPages: AppRoutes.pages,

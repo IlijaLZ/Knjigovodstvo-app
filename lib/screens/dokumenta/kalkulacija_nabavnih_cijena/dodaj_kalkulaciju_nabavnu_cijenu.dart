@@ -30,6 +30,7 @@ import 'package:knjigovodstvo_app/stampa/pregled_stampe.dart';
 import 'package:knjigovodstvo_app/services/purchase_calculations_service.dart';
 import 'package:knjigovodstvo_app/widgets/logo.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 double _parse(String text) {
   return double.tryParse(text.trim().replaceAll(',', '.')) ?? 0;
@@ -40,10 +41,10 @@ double _zaokruzi(double value, int decimale) {
 }
 
 String _format(double value) {
-  return value.toStringAsFixed(2).replaceAll('.', ',');
+  return tacanBroj(value).replaceAll('.', ',');
 }
 
-// Količine i jedinične cijene API vraća sa 4 decimale.
+// Količine API vraća sa 4 decimale (cijene i iznosi idu sa 3, preko _format).
 String _format4(double value) {
   var text = value.toStringAsFixed(4);
   text = text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
@@ -126,12 +127,12 @@ class _Stavka {
     fakturnaCijena: s.fakturnaCijena,
   )..zavisniTrosak = s.zavisniTrosak;
 
-  double get fakturnaVrijednost => _zaokruzi(kolicina * fakturnaCijena, 2);
+  double get fakturnaVrijednost => _zaokruzi(kolicina * fakturnaCijena, 3);
 
   double get nabavnaVrijednost => fakturnaVrijednost + zavisniTrosak;
 
   double get nabavnaCijena => kolicina > 0
-      ? _zaokruzi(fakturnaCijena + zavisniTrosak / kolicina, 4)
+      ? _zaokruzi(fakturnaCijena + zavisniTrosak / kolicina, 3)
       : fakturnaCijena;
 
   StavkaKalkulacijeZahtjev zaApi() => StavkaKalkulacijeZahtjev(
@@ -160,15 +161,15 @@ void _rasporediTroskove(List<_Stavka> stavke, double zavisniTroskovi) {
   var raspodijeljeno = 0.0;
   for (final s in stavke) {
     s.zavisniTrosak = ukupnaOsnovica > 0
-        ? _zaokruzi(zavisniTroskovi * osnovica(s) / ukupnaOsnovica, 2)
+        ? _zaokruzi(zavisniTroskovi * osnovica(s) / ukupnaOsnovica, 3)
         : 0;
     raspodijeljeno += s.zavisniTrosak;
   }
 
-  final razlika = _zaokruzi(zavisniTroskovi - raspodijeljeno, 2);
+  final razlika = _zaokruzi(zavisniTroskovi - raspodijeljeno, 3);
   if (razlika != 0) {
     final najveca = stavke.reduce((a, b) => osnovica(b) > osnovica(a) ? b : a);
-    najveca.zavisniTrosak = _zaokruzi(najveca.zavisniTrosak + razlika, 2);
+    najveca.zavisniTrosak = _zaokruzi(najveca.zavisniTrosak + razlika, 3);
   }
 }
 
@@ -359,7 +360,7 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
   double get _prevoz => _parse(prevozController.text);
   double get _spedicija => _parse(spedicijaController.text);
   double get _carina => _parse(carinaController.text);
-  double get _zavisniTroskovi => _zaokruzi(_prevoz + _spedicija + _carina, 2);
+  double get _zavisniTroskovi => _zaokruzi(_prevoz + _spedicija + _carina, 3);
   double get _fakturnaVrijednost =>
       stavke.fold<double>(0, (s, x) => s + x.fakturnaVrijednost);
 
@@ -1758,7 +1759,7 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
                 3,
                 _iznos(
                   '${_format(s.fakturnaVrijednost)} €',
-                  ispod: '× ${_format4(s.fakturnaCijena)} €',
+                  ispod: '× ${_format(s.fakturnaCijena)} €',
                   tezina: FontWeight.w600,
                   boja: MagacinBoje.tekst,
                 ),
@@ -1779,7 +1780,7 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
                 5,
                 _iznos(
                   '${_format(s.nabavnaVrijednost)} €',
-                  ispod: '× ${_format4(s.nabavnaCijena)} €',
+                  ispod: '× ${_format(s.nabavnaCijena)} €',
                   tezina: FontWeight.w800,
                 ),
               ),
@@ -1991,7 +1992,7 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
                           Expanded(
                             child: metrika(
                               'Fakt. cijena',
-                              '${_format4(stavke[i].fakturnaCijena)} €',
+                              '${_format(stavke[i].fakturnaCijena)} €',
                             ),
                           ),
                           Expanded(
@@ -2017,7 +2018,7 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
                           Expanded(
                             child: metrika(
                               'Nab. cijena',
-                              '${_format4(stavke[i].nabavnaCijena)} €',
+                              '${_format(stavke[i].nabavnaCijena)} €',
                             ),
                           ),
                           Expanded(
@@ -2332,7 +2333,11 @@ class _DodajKalkulacijuScreenState extends State<DodajKalkulacijuScreen> {
         children: [
           red('Fakturna vrijednost', '${_format(fv)} €', opis: 'FV'),
           red('Zavisni troškovi', '${_format(zt)} €', opis: 'svega'),
-          red('ZTN', '${_format(ztn)} %', opis: 'zavisni troškovi / FV'),
+          red(
+            'ZTN',
+            '${ztn.toStringAsFixed(2).replaceAll('.', ',')} %',
+            opis: 'zavisni troškovi / FV',
+          ),
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(14),
@@ -3062,7 +3067,7 @@ class _ArtikalDialogState extends State<_ArtikalDialog> {
       text: kolicina == null ? '' : _format4(kolicina),
     );
     fakturnaController = TextEditingController(
-      text: cijena == null ? '' : _format4(cijena),
+      text: cijena == null ? '' : _format(cijena),
     );
     if (s != null) {
       _artikal = Artikal(
@@ -3200,7 +3205,7 @@ class _ArtikalDialogState extends State<_ArtikalDialog> {
                     gotov ? 'Gotov proizvod' : 'Repromaterijal',
                     artikal.jm,
                     if (artikal.cijena != null)
-                      'prosj. ${_format4(artikal.cijena!)} €',
+                      'prosj. ${_format(artikal.cijena!)} €',
                   ].join('  ·  '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

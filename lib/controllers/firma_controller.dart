@@ -6,7 +6,12 @@ import '../services/articles_service.dart';
 
 // Firme prijavljenog korisnika i trenutno izabrana firma.
 // Ekrani koji zavise od firme slušaju izabranaFirma i učitavaju svoje podatke.
+// Živi od izbora firme do odjave (permanent), pa je dijele svi moduli.
 class FirmaController extends GetxController {
+  static FirmaController osiguraj() => Get.isRegistered<FirmaController>()
+      ? Get.find<FirmaController>()
+      : Get.put(FirmaController(), permanent: true);
+
   final ArticlesService _service = ArticlesService();
 
   final RxList<Company> firme = <Company>[].obs;

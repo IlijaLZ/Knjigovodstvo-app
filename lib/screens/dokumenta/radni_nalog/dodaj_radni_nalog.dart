@@ -15,13 +15,14 @@ import 'package:knjigovodstvo_app/services/articles_service.dart';
 import 'package:knjigovodstvo_app/services/work_orders_service.dart';
 import 'package:knjigovodstvo_app/widgets/logo.dart';
 import 'package:knjigovodstvo_app/widgets/magacin_ui.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 double _parse(String text) {
   return double.tryParse(text.trim().replaceAll(',', '.')) ?? 0;
 }
 
 String _format(double value) {
-  return value.toStringAsFixed(2).replaceAll('.', ',');
+  return tacanBroj(value).replaceAll('.', ',');
 }
 
 // Količine normativa znaju biti male (0,007 kg) pa prikazujemo do 4 decimale
@@ -520,7 +521,7 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
     final rezultat = await showDialog<(Artikal, double)>(
       context: context,
       barrierColor: const Color(0x800F172A),
-      builder: (context) => _DodajArtikalDialog(firmaId: firmaId),
+      builder: (context) => DodajProizvodDialog(firmaId: firmaId),
     );
     if (rezultat == null || !mounted) return;
 
@@ -2482,16 +2483,25 @@ class _DodajRadniNalogState extends State<DodajRadniNalog> {
 // GET /companies/{company}/articles?type=finished_product&search=...
 // Normativ izabranog proizvoda: GET /companies/{company}/articles/{article}
 // ======================================================================
-class _DodajArtikalDialog extends StatefulWidget {
+class DodajProizvodDialog extends StatefulWidget {
   final int firmaId;
 
-  const _DodajArtikalDialog({required this.firmaId});
+  // Cijena po komadu za prikaz u listi (npr. predajnica: materijal po
+  // prosjeku Proizvodnje u toku). null = cijena artikla iz šifarnika. Ako
+  // funkcija vrati null (normativ još nije učitan), cijena se ne prikazuje.
+  final double? Function(Artikal artikal)? cijenaPoKomadu;
+
+  const DodajProizvodDialog({
+    super.key,
+    required this.firmaId,
+    this.cijenaPoKomadu,
+  });
 
   @override
-  State<_DodajArtikalDialog> createState() => _DodajArtikalDialogState();
+  State<DodajProizvodDialog> createState() => _DodajProizvodDialogState();
 }
 
-class _DodajArtikalDialogState extends State<_DodajArtikalDialog> {
+class _DodajProizvodDialogState extends State<DodajProizvodDialog> {
   final ArticlesService _service = ArticlesService();
   final pretragaController = TextEditingController();
   final kolicinaController = TextEditingController(text: '1');
@@ -2625,6 +2635,16 @@ class _DodajArtikalDialogState extends State<_DodajArtikalDialog> {
     Navigator.of(context).pop((_artikal!, kolicina));
   }
 
+  // Izabrani artikal ima učitan normativ, pa se cijena računa iz njega.
+  double? _cijena(Artikal artikal) {
+    final funkcija = widget.cijenaPoKomadu;
+    if (funkcija == null) return artikal.cijena;
+    final izabran = _artikal;
+    return funkcija(
+      izabran != null && izabran.id == artikal.id ? izabran : artikal,
+    );
+  }
+
   Widget _lista() {
     if (_greska != null) {
       return Padding(
@@ -2675,7 +2695,7 @@ class _DodajArtikalDialogState extends State<_DodajArtikalDialog> {
         itemBuilder: (context, index) {
           final artikal = _rezultati[index];
           final izabran = artikal.id == _artikal?.id;
-          return _HoverIzbor(
+          return HoverIzbor(
             izabran: izabran,
             onTap: () => _izaberi(artikal),
             child: Row(
@@ -2710,8 +2730,8 @@ class _DodajArtikalDialogState extends State<_DodajArtikalDialog> {
                           idArtikla(artikal.id),
                           if (artikal.poznatBrojNormativa)
                             '${artikal.brojNormativa} materijala',
-                          if (artikal.cijena != null)
-                            '${_format(artikal.cijena!)} € / ${artikal.jm}'
+                          if (_cijena(artikal) case final cijena?)
+                            '${_format(cijena)} € / ${artikal.jm}'
                           else
                             artikal.jm,
                         ].join('  ·  '),
@@ -3000,22 +3020,23 @@ class _DodajArtikalDialogState extends State<_DodajArtikalDialog> {
 }
 
 // Stavka liste sa glatkim hoverom; izabrana ima ljubičast okvir.
-class _HoverIzbor extends StatefulWidget {
+class HoverIzbor extends StatefulWidget {
   final bool izabran;
   final VoidCallback onTap;
   final Widget child;
 
-  const _HoverIzbor({
+  const HoverIzbor({
+    super.key,
     required this.izabran,
     required this.onTap,
     required this.child,
   });
 
   @override
-  State<_HoverIzbor> createState() => _HoverIzborState();
+  State<HoverIzbor> createState() => _HoverIzborState();
 }
 
-class _HoverIzborState extends State<_HoverIzbor> {
+class _HoverIzborState extends State<HoverIzbor> {
   bool _hover = false;
 
   @override

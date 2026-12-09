@@ -15,6 +15,7 @@ import '../../services/articles_service.dart';
 import '../../widgets/logo.dart';
 import '../../widgets/magacin_ui.dart';
 import '../../widgets/paginacija_widget.dart';
+import 'package:knjigovodstvo_app/utils/zaokruzivanje.dart';
 
 // Jedinice mjere iz šifarnika API-ja, prikazane kao u aplikaciji (kom, pak).
 final List<String> _jediniceMjere = jediniceMjereApi.map(jmIzApi).toList();
@@ -24,7 +25,7 @@ double _parse(String text) {
 }
 
 String _format(double value) {
-  return value.toStringAsFixed(2).replaceAll('.', ',');
+  return tacanBroj(value).replaceAll('.', ',');
 }
 
 String _formatKolicina(double value) {
